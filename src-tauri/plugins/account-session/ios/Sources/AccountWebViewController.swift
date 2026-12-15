@@ -474,7 +474,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private let coverView = UIView()
   private let coverSpinner = UIActivityIndicatorView(style: .medium)
   private var coverGeneration = 0
-  private var zoomGeneration = 0
+  private var coverSpinnerWorkItem: DispatchWorkItem?
   private var popupCommitted = false
   private var pendingDismiss = false
   private(set) var isEmbeddedDuo = false
@@ -617,7 +617,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let reloadReserve: CGFloat = hostInsets.right > 0 ? hostInsets.right + 12 : 12
     reloadTrailingConstraint?.constant = -reloadReserve
     // 姿态/折叠/半开切换后会话框宽变了，缩放防抖重算
-    applySessionZoom()
+    resetSessionPageZoom()
   }
 
   func setDuoEmbeddedHidden(_ hidden: Bool) {
@@ -684,71 +684,186 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     )
   }
 
-  /// 会话内容铺满：Muse/Hark 网页是中间窄列（max-width 约束），
-  /// 窗口越宽两边黑边越大。用 WKWebView.pageZoom（iOS 14+ 官方
-  /// API）把有效 CSS 视口宽压回约 440pt：页面按窄视口重排，
-  /// 内容列撑满贴边、字与按钮同步放大，且不产生横向滚动
-  /// （是重排不是裁剪）。钳制 1.0–2.25 防过度放大溢出；
-  /// 量化到 0.05 + 姿态切换防抖，避免折叠动画中连续重排
-  /// 造成头像/气泡重叠与文字重影。普通 iPhone 宽 <=500 不缩放，
-  /// 非 Muse/Hark 站点不缩放（登录/自定义站点保持原样）。
-  private func applySessionZoom(immediate: Bool = false) {
-    guard let wv = mainWebView else { return }
-    let width = view.bounds.width
-    var zoom: CGFloat = 1.0
-    // 审美平衡（第七轮）：外屏 466 也缩放（目标视口 360，约 1.3 倍，
-    // 内容列明显撑宽）；内屏目标视口放宽到 540、倍率封顶 1.35，
-    // 字号回到正常聊天 App 量级，不再 1.8–2.25 倍巨字。
-    // 横屏右栏框宽约 650，目标 520、封顶 1.45。
-    // 普通 iPhone（无 Duo 右安全区且宽 <560）不缩放。
-    let duoForm = width >= 560 || view.safeAreaInsets.right > 0
-    if isDarkSession, duoForm, width > 400 {
-      let target: CGFloat = width < 560 ? 360 : (width < 860 ? 540 : 520)
-      let cap: CGFloat = width < 560 ? 1.30 : (width < 860 ? 1.35 : 1.45)
-      zoom = min(cap, max(1.0, width / target))
-      zoom = (zoom * 20).rounded() / 20
-    }
-    zoomGeneration += 1
-    let generation = zoomGeneration
-    let apply = { [weak self, weak wv] in
-      guard let self = self, let wv = wv,
-            self.zoomGeneration == generation, self.mainWebView === wv else { return }
-      if #available(iOS 14.0, *), abs(wv.pageZoom - zoom) > 0.001 {
-        wv.pageZoom = zoom
-      }
-    }
-    if immediate {
-      apply()
-    } else {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { apply() }
+  /// 会话内容撑宽（第八轮，撤 pageZoom）：
+  /// pageZoom 会把有效 CSS 视口压窄，页面若有固定最小宽/气泡
+  /// max-width 按原视口算，右侧直接被裁（实机蓝气泡截断）。
+  /// 改为 pageZoom 恒 1.0（字号正常、绝不裁切），只对
+  /// Muse/Hark 主机注入样式+启发式扫描，放宽内容列
+  /// max-width 并居中（见 widenScript）。注入失败页面照常，
+  /// 宁窄勿裁。弹窗靠 window.opener 排除，OAuth 等其他
+  /// 主机靠 hostname 门控排除。
+  private func resetSessionPageZoom() {
+    guard let wv = mainWebView, #available(iOS 14.0, *) else { return }
+    if abs(wv.pageZoom - 1.0) > 0.001 {
+      wv.pageZoom = 1.0
     }
   }
 
+  private func injectWidenScript() {
+    guard isDarkSession, let wv = mainWebView else { return }
+    wv.evaluateJavaScript(Self.widenScript, completionHandler: nil)
+  }
+
+  /// 撑宽脚本：atDocumentStart 注入（bind 时）+ didFinish
+  /// 补注入（SPA 软导航/主机切换后）。MutationObserver
+  /// 节流重扫覆盖路由变化与重渲染；只动「疑似内容列」：
+  /// main/section/article/form、带 max-w 类或内联 max-width
+  /// 的 div、输入框祖先链，且须高/可滚/含输入框/多子节点，
+  /// 避免把长气泡拉满。* {max-width} 太激进（图片/头像/
+  /// 气泡全受影响），不用。全部 try/catch，失败无害。
+  private static let widenScript = #"""
+(() => {
+  try {
+    if (window !== window.top || window.opener) return;
+    const host = (location.hostname || '').toLowerCase();
+    const ok = host === 'muse.ai' || host.endsWith('.muse.ai')
+      || host === 'app.hark.com' || host.endsWith('.hark.com');
+    if (!ok) return;
+    if (window.__diehaoWiden) { window.__diehaoWiden(); return; }
+    const STYLE_ID = 'diehao-duo-widen';
+    const ensureStyle = () => {
+      if (document.getElementById(STYLE_ID)) return;
+      const st = document.createElement('style');
+      st.id = STYLE_ID;
+      st.textContent = 'html,body{overflow-x:clip!important;max-width:100%!important}'
+        + 'img,video,canvas{max-width:100%!important}'
+        + 'main,[role="main"]{max-width:min(calc(100vw - 24px),820px)!important;'
+        + 'margin-left:auto!important;margin-right:auto!important;box-sizing:border-box!important}';
+      (document.head || document.documentElement).appendChild(st);
+    };
+    const widen = () => {
+      try {
+        ensureStyle();
+        const vw = window.innerWidth || 0;
+        if (vw < 400 || !document.body) return;
+        const target = Math.min(vw - 24, 820);
+        const seen = new Set();
+        const cand = [];
+        const add = (el) => {
+          if (el && el.nodeType === 1 && !seen.has(el) && cand.length < 400) {
+            seen.add(el); cand.push(el);
+          }
+        };
+        document.querySelectorAll(
+          'main,[role="main"],section,article,form,div[class*="max-w"],div[style*="max-width"]'
+        ).forEach(add);
+        document.querySelectorAll('textarea,[contenteditable="true"]').forEach((el) => {
+          let p = el;
+          for (let i = 0; i < 6 && p; i += 1) { add(p); p = p.parentElement; }
+        });
+        const main = document.querySelector('main,[role="main"]');
+        if (main) {
+          let p = main;
+          for (let i = 0; i < 4 && p; i += 1) { add(p); p = p.parentElement; }
+        }
+        for (const el of cand) {
+          if (el === document.body || el === document.documentElement) continue;
+          if (el.dataset && el.dataset.diehaoWidened === '1') {
+            el.style.setProperty('max-width', target + 'px', 'important');
+            continue;
+          }
+          const r = el.getBoundingClientRect();
+          if (r.width < 260 || r.width > vw - 28) continue;
+          const composer = !!(el.querySelector
+            && el.querySelector('textarea,[contenteditable="true"]'));
+          const columnLike = composer
+            || el.tagName === 'MAIN' || el.tagName === 'SECTION'
+            || el.tagName === 'ARTICLE' || el.tagName === 'FORM'
+            || el.scrollHeight > el.clientHeight + 40
+            || (r.height >= 240 && el.children.length >= 4);
+          if (!columnLike) continue;
+          const cs = getComputedStyle(el);
+          // 百分比 max-width 多是气泡/卡片的相对约束，不拉满
+          if (String(cs.maxWidth).indexOf('%') >= 0 && !composer
+              && el.tagName !== 'MAIN') continue;
+          const mw = parseFloat(cs.maxWidth);
+          const capped = Number.isFinite(mw) && mw >= 300 && mw < target + 160;
+          const classCapped = typeof el.className === 'string'
+            && el.className.indexOf('max-w') >= 0;
+          if (!capped && !classCapped && !composer
+              && el.tagName !== 'MAIN' && el.getAttribute('role') !== 'main') continue;
+          el.style.setProperty('max-width', target + 'px', 'important');
+          el.style.setProperty('margin-left', 'auto', 'important');
+          el.style.setProperty('margin-right', 'auto', 'important');
+          el.style.setProperty('box-sizing', 'border-box', 'important');
+          const parent = el.parentElement;
+          const parentRow = parent
+            && getComputedStyle(parent).flexDirection === 'row'
+            && getComputedStyle(parent).display.indexOf('flex') >= 0;
+          if (!parentRow && r.width < target - 8) {
+            el.style.setProperty('width', '100%', 'important');
+          }
+          if (el.dataset) el.dataset.diehaoWidened = '1';
+        }
+      } catch (_) {}
+    };
+    let last = 0;
+    let timer = 0;
+    const schedule = () => {
+      if (timer) return;
+      const wait = Math.max(0, 600 - (Date.now() - last));
+      timer = setTimeout(() => { timer = 0; last = Date.now(); widen(); }, wait);
+    };
+    window.__diehaoWiden = schedule;
+    const start = () => {
+      last = Date.now();
+      widen();
+      try {
+        new MutationObserver(schedule).observe(document.documentElement, {
+          childList: true, subtree: true,
+        });
+      } catch (_) {}
+      window.addEventListener('resize', schedule, { passive: true });
+      setInterval(schedule, 5000);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start, { once: true });
+    } else {
+      start();
+    }
+  } catch (_) {}
+})();
+"""#
+
+  /// 加载遮罩（第八轮）：只盖到 didCommit（首帧内容开始
+  /// 渲染）即揭，不再等 didFinish + 0.3s——SPA 的 load 事件
+  /// 晚于首屏，旧做法整段纯黑转圈。底色与会话同为 #141414
+  /// 衔接；转圈延迟 0.4s 才出现，短加载不闪；1.4s 兜底
+  /// 强制揭盖，永不长时间纯黑。
   private func showCover() {
     coverGeneration += 1
+    let generation = coverGeneration
     coverView.backgroundColor = sessionBackgroundColor
     coverSpinner.color = isDarkSession ? .white : nil
     coverView.alpha = 1
     coverView.isHidden = false
     contentContainer.bringSubviewToFront(coverView)
-    coverSpinner.startAnimating()
+    coverSpinnerWorkItem?.cancel()
+    let spinnerWork = DispatchWorkItem { [weak self] in
+      guard let self = self, self.coverGeneration == generation,
+            !self.coverView.isHidden else { return }
+      self.coverSpinner.startAnimating()
+    }
+    coverSpinnerWorkItem = spinnerWork
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: spinnerWork)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+      guard let self = self, self.coverGeneration == generation else { return }
+      self.hideCover()
+    }
   }
 
   private func hideCover() {
     let generation = coverGeneration
-    // didFinish 后稍等一帧再淡出：SPA 首屏渲染晚于 load 事件，
-    // 立刻揭盖仍会闪白/闪旧布局
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-      guard let self = self, self.coverGeneration == generation,
-            !self.coverView.isHidden else { return }
-      UIView.animate(withDuration: 0.18, animations: {
-        self.coverView.alpha = 0
-      }, completion: { _ in
-        guard self.coverGeneration == generation else { return }
-        self.coverView.isHidden = true
-        self.coverSpinner.stopAnimating()
-      })
-    }
+    coverSpinnerWorkItem?.cancel()
+    coverSpinnerWorkItem = nil
+    guard !coverView.isHidden else { return }
+    UIView.animate(withDuration: 0.12, animations: {
+      self.coverView.alpha = 0
+    }, completion: { _ in
+      guard self.coverGeneration == generation else { return }
+      self.coverView.isHidden = true
+      self.coverSpinner.stopAnimating()
+    })
   }
 
   override func viewSafeAreaInsetsDidChange() {
@@ -998,6 +1113,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     config.userContentController.addUserScript(
       WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     )
+    if isDarkSession {
+      config.userContentController.addUserScript(
+        WKUserScript(source: Self.widenScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+      )
+    }
     if let tzScript = spec.timezoneInitScript, !tzScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       config.userContentController.addUserScript(
         WKUserScript(source: tzScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
@@ -1024,9 +1144,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       wv.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
     ])
     mainWebView = wv
-    // 先定缩放再加载，首屏即按目标视口排版，不先窄列再跳放大；
-    // 遮罩盖住加载期白闪与切账号残影，didFinish 后淡出
-    applySessionZoom(immediate: true)
+    // pageZoom 恒 1.0 不裁切；撑宽靠注入脚本。遮罩只盖到
+    // didCommit 首帧，底色与会话衔接，不长时间纯黑。
+    resetSessionPageZoom()
     showCover()
 
     if let entryUrl = URL(string: spec.entryUrl) {
@@ -1396,6 +1516,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       return
     }
     guard webView === mainWebView else { return }
+    // 首帧内容已提交渲染：立即揭盖，不等 didFinish
+    hideCover()
+    injectWidenScript()
     guard let url = webView.url, url.absoluteString != "about:blank" else { return }
     if !committedSent && AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts) {
       committedSent = true
@@ -1406,7 +1529,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if webView === mainWebView {
       spinner.stopAnimating()
-      applySessionZoom(immediate: true)
+      resetSessionPageZoom()
+      injectWidenScript()
       hideCover()
       persistLegacyCookiesIfNeeded()
       runProbeTick()
