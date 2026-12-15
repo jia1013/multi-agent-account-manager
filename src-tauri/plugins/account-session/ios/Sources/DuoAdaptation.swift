@@ -156,6 +156,28 @@ final class DuoBridge {
     return payload
   }
 
+  /// 半开折痕框：铰链 partiallyOpen 且保留区域 division active 且
+  /// 折痕中心落在窗口 25%–75% 才算半开。任一信号缺失（旧 SDK、
+  /// 铰链桥不可用、折痕贴边）返回 nil，调用方回退普通布局，
+  /// 不把 fullyOpen 的 division 区域误判成半开。
+  var halfOpenFoldFrame: CGRect? {
+    guard hingeStatus == "partiallyOpen", let fold = foldFrame,
+          fold.width > 0 || fold.height > 0,
+          let wv = hostWebView, wv.bounds.width > 0, wv.bounds.height > 0 else {
+      return nil
+    }
+    if fold.height >= fold.width {
+      // 竖折痕（横屏半开）：中心 x 在中段
+      let cx = fold.midX / wv.bounds.width
+      guard cx > 0.25, cx < 0.75 else { return nil }
+    } else {
+      // 横折痕（竖屏半开）：中心 y 在中段
+      let cy = fold.midY / wv.bounds.height
+      guard cy > 0.25, cy < 0.75 else { return nil }
+    }
+    return fold
+  }
+
   /// 折叠/旋转/relayout 后调用；状态没实质变化时不重复上报
   /// （角度连续变化不触发上报，前端只判 status）。
   func refresh(force: Bool = false) {
@@ -181,6 +203,11 @@ final class DuoBridge {
     if let channel = channel {
       try? channel.send(payload)
     }
+    // 半开进/出时原生会话框与返回胶囊要同步避折痕，不能只等前端。
+    // refreshLayout 内部对 nativeRailVisible 的回写有 didSet 去重，
+    // 不会递归成环。
+    DuoNativeRail.shared.refreshLayout()
+    AccountSessionCoordinator.shared.relayoutEmbeddedSession()
   }
 
   func emitNativeBackSelected() {
@@ -747,6 +774,15 @@ final class DuoNativeRail {
       y = min(y, bounds.height - keyboardHeight - height - 12)
     }
     y = max(minY, min(y, max(minY, maxY)))
+    // 竖屏半开：返回胶囊落下半屏控制区（折痕以下居中），不压上半屏内容。
+    // 横屏半开（竖折痕）胶囊本就在右半屏，位置不变。
+    if let fold = DuoBridge.shared.halfOpenFoldFrame, fold.width > fold.height {
+      let lowerTop = fold.maxY
+      let lowerHeight = bounds.height - lowerTop - wv.safeAreaInsets.bottom
+      if lowerHeight > height {
+        y = lowerTop + (lowerHeight - height) / 2
+      }
+    }
     rail.frame = CGRect(x: x, y: y, width: width, height: height)
 
     // 角标定位：消息按钮右上 / 我按钮右上

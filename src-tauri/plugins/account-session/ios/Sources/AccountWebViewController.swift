@@ -470,6 +470,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   private var mainWebView: WKWebView?
   private var popupWebView: WKWebView?
+  // 加载遮罩：盖住首屏白闪/旧账号残影/缩放重排重影，didFinish 后淡出
+  private let coverView = UIView()
+  private let coverSpinner = UIActivityIndicatorView(style: .medium)
+  private var coverGeneration = 0
+  private var zoomGeneration = 0
   private var popupCommitted = false
   private var pendingDismiss = false
   private(set) var isEmbeddedDuo = false
@@ -560,6 +565,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     reloadButton.setTitleColor(isDarkSession ? .systemBlue : nil, for: .normal)
     backButton.setTitleColor(fg, for: .normal)
     spinner.color = isDarkSession ? .white : nil
+    coverView.backgroundColor = bg
     if let wv = mainWebView { applySessionBackground(to: wv) }
     if let pv = popupWebView { applySessionBackground(to: pv) }
   }
@@ -610,6 +616,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     // 刷新钮仍避右上状态簇：有右安全区时让开它，否则贴右沿
     let reloadReserve: CGFloat = hostInsets.right > 0 ? hostInsets.right + 12 : 12
     reloadTrailingConstraint?.constant = -reloadReserve
+    // 姿态/折叠/半开切换后会话框宽变了，缩放防抖重算
+    applySessionZoom()
   }
 
   func setDuoEmbeddedHidden(_ hidden: Bool) {
@@ -653,12 +661,86 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     guard duoForm else { return bounds }
     let railBand: CGFloat = bounds.width >= 560 ? 84 : 76
     let rightReserve = DuoNativeRail.shared.canFloatOverSession ? 0 : railBand
+    // 半开：会话避折痕。竖屏半开（横折痕）会话落上半屏全宽，
+    // 返回胶囊与筛选在下半屏控制区，上半屏不再让 rail 带；
+    // 横屏半开（竖折痕）左右分：左列表、右会话，折痕作分界，
+    // 不上下分以免聊天高度被压到一半。信号不可用时走下方普通框。
+    if let fold = DuoBridge.shared.halfOpenFoldFrame {
+      if fold.width > fold.height {
+        return CGRect(x: 0, y: 0, width: bounds.width, height: max(0, fold.minY))
+      }
+      let x = min(bounds.width, fold.maxX)
+      return CGRect(
+        x: x, y: 0,
+        width: max(0, bounds.width - x - rightReserve),
+        height: bounds.height
+      )
+    }
     let x: CGFloat = bounds.width >= 860 ? 301 : 0
     return CGRect(
       x: x, y: 0,
       width: max(0, bounds.width - x - rightReserve),
       height: bounds.height
     )
+  }
+
+  /// 会话内容铺满：Muse/Hark 网页是中间窄列（max-width 约束），
+  /// 窗口越宽两边黑边越大。用 WKWebView.pageZoom（iOS 14+ 官方
+  /// API）把有效 CSS 视口宽压回约 440pt：页面按窄视口重排，
+  /// 内容列撑满贴边、字与按钮同步放大，且不产生横向滚动
+  /// （是重排不是裁剪）。钳制 1.0–2.25 防过度放大溢出；
+  /// 量化到 0.05 + 姿态切换防抖，避免折叠动画中连续重排
+  /// 造成头像/气泡重叠与文字重影。普通 iPhone 宽 <=500 不缩放，
+  /// 非 Muse/Hark 站点不缩放（登录/自定义站点保持原样）。
+  private func applySessionZoom(immediate: Bool = false) {
+    guard let wv = mainWebView else { return }
+    let width = view.bounds.width
+    var zoom: CGFloat = 1.0
+    if isDarkSession, width > 500 {
+      zoom = min(2.25, max(1.0, width / 440.0))
+      zoom = (zoom * 20).rounded() / 20
+    }
+    zoomGeneration += 1
+    let generation = zoomGeneration
+    let apply = { [weak self, weak wv] in
+      guard let self = self, let wv = wv,
+            self.zoomGeneration == generation, self.mainWebView === wv else { return }
+      if #available(iOS 14.0, *), abs(wv.pageZoom - zoom) > 0.001 {
+        wv.pageZoom = zoom
+      }
+    }
+    if immediate {
+      apply()
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { apply() }
+    }
+  }
+
+  private func showCover() {
+    coverGeneration += 1
+    coverView.backgroundColor = sessionBackgroundColor
+    coverSpinner.color = isDarkSession ? .white : nil
+    coverView.alpha = 1
+    coverView.isHidden = false
+    contentContainer.bringSubviewToFront(coverView)
+    coverSpinner.startAnimating()
+  }
+
+  private func hideCover() {
+    let generation = coverGeneration
+    // didFinish 后稍等一帧再淡出：SPA 首屏渲染晚于 load 事件，
+    // 立刻揭盖仍会闪白/闪旧布局
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+      guard let self = self, self.coverGeneration == generation,
+            !self.coverView.isHidden else { return }
+      UIView.animate(withDuration: 0.18, animations: {
+        self.coverView.alpha = 0
+      }, completion: { _ in
+        guard self.coverGeneration == generation else { return }
+        self.coverView.isHidden = true
+        self.coverSpinner.stopAnimating()
+      })
+    }
   }
 
   override func viewSafeAreaInsetsDidChange() {
@@ -731,6 +813,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     contentContainer.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(contentContainer)
 
+    coverView.isHidden = true
+    coverView.translatesAutoresizingMaskIntoConstraints = false
+    contentContainer.addSubview(coverView)
+    coverSpinner.hidesWhenStopped = true
+    coverSpinner.translatesAutoresizingMaskIntoConstraints = false
+    coverView.addSubview(coverSpinner)
+
     popupContainer.isHidden = true
     popupContainer.backgroundColor = sessionBackgroundColor
     popupContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -791,6 +880,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       contentContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       contentContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       contentContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+      coverView.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+      coverView.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+      coverView.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+      coverView.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+      coverSpinner.centerXAnchor.constraint(equalTo: coverView.centerXAnchor),
+      coverSpinner.centerYAnchor.constraint(equalTo: coverView.centerYAnchor),
 
       popupContainer.topAnchor.constraint(equalTo: headerView.bottomAnchor),
       popupContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -920,6 +1016,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       wv.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
     ])
     mainWebView = wv
+    // 先定缩放再加载，首屏即按目标视口排版，不先窄列再跳放大；
+    // 遮罩盖住加载期白闪与切账号残影，didFinish 后淡出
+    applySessionZoom(immediate: true)
+    showCover()
 
     if let entryUrl = URL(string: spec.entryUrl) {
       spinner.startAnimating()
@@ -1298,6 +1398,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if webView === mainWebView {
       spinner.stopAnimating()
+      applySessionZoom(immediate: true)
+      hideCover()
       persistLegacyCookiesIfNeeded()
       runProbeTick()
     }
@@ -1346,6 +1448,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     guard webView === mainWebView else { return }
     spinner.stopAnimating()
+    hideCover()
     if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
       return
     }
