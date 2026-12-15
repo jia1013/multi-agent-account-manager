@@ -122,6 +122,7 @@ const APP_COMMANDS: &[&str] = &[
   "duo_get_state",
   "duo_set_native_rail",
   "duo_close_session",
+  "duo_set_session_hidden",
   "test_webdav_sync",
   "push_webdav_sync",
   "pull_webdav_sync",

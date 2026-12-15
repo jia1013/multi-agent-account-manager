@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duo-set-session-hidden"
+description = "Enables the duo_set_session_hidden command without any pre-configured scope."
+commands.allow = ["duo_set_session_hidden"]
+
+[[permission]]
+identifier = "deny-duo-set-session-hidden"
+description = "Denies the duo_set_session_hidden command without any pre-configured scope."
+commands.deny = ["duo_set_session_hidden"]

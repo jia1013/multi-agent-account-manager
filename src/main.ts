@@ -5001,6 +5001,24 @@ function syncDuoNativeRail(): void {
   });
 }
 
+// 弹窗打开隐藏嵌入会话、关闭恢复。上一轮没生效的根因：
+// duo_set_session_hidden 没进 build.rs 命令表、capabilities 也没授权，
+// Tauri ACL 直接拒掉 invoke，又被 .catch 吞掉。现已补齐权限链；
+// 前端再做两层保险：不依赖 duoWebSessionOpen 标志（会话也可能由
+// 其他入口打开，原生侧无会话时是 no-op），且每次 render 按
+// modal 状态去重同步，setModal 之外的弹窗变化也能纠正。
+let duoSessionHiddenSignature = "";
+function syncDuoSessionHidden(force = false): void {
+  if (snapshot?.platform !== "ios") return;
+  const hidden = modal.kind !== "none";
+  const signature = hidden ? "1" : "0";
+  if (!force && signature === duoSessionHiddenSignature) return;
+  duoSessionHiddenSignature = signature;
+  invoke("duo_set_session_hidden", { hidden }).catch(() => {
+    duoSessionHiddenSignature = "";
+  });
+}
+
 function closeDuoWebSession(): void {
   if (!duoWebSessionOpen) return;
   duoWebSessionOpen = false;
@@ -6260,10 +6278,9 @@ async function setModal(
   const wasOverlay = wasActive;
   const nextOverlay = isActive;
   modal = next;
-  // Duo：弹窗打开时隐藏右栏嵌入会话，避免盖住弹窗；关闭恢复
-  if (snapshot?.platform === "ios" && duoWebSessionOpen) {
-    invoke("duo_set_session_hidden", { hidden: next.kind !== "none" }).catch(() => {});
-  }
+  // Duo：弹窗打开时隐藏嵌入会话，避免盖住弹窗（含筛选齿轮设置）；关闭恢复。
+  // 在 render 之前发出，原生先藏会话、弹窗随后上屏，不闪一帧被挡画面。
+  syncDuoSessionHidden(true);
   if (wasOverlay !== nextOverlay) {
     lastSyncedDesktopOverlayActive = nextOverlay;
     try {
@@ -13558,6 +13575,7 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  syncDuoSessionHidden();
   attachDuoRailSlide();
   attachMobileRowTap();
   syncDuoNativeRail();
