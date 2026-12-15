@@ -15135,3 +15135,276 @@ body.wx-col-resizing * {
     flex: 0 1 auto;
   }
 }
+
+/* ===== Duo 第五轮验收修复 =====
+   根因汇总：Duo 右侧状态簇使 env(safe-area-inset-right) 很大，
+   上游多处 padding/margin 用 env 值，把会话/输入框/弹窗挤窄靠左；
+   rail 规则未清上游负 margin；整页淡入与玻璃叠加成重影。
+   本块只在 Duo 形态（data-duo-rail 或 >=560）覆盖，可单独回滚。 */
+
+/* 消重影：移动端弹窗/整页不再淡入位移 */
+.wx-mobile .inline-modal.animate-in { animation: none; }
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card { animation: none; }
+.duo-enter { animation: none !important; }
+
+/* rail 清上游负 margin 与 env padding，位置只由 right/width 决定 */
+@media (min-width: 560px) {
+  .wx-mobile .mobile-bottom-nav { margin: 0; }
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav { margin: 0; }
+
+/* 只剩返回的胶囊：悬浮内容之上（盖过单聊 overlay），同款玻璃与尺寸 */
+.wx-mobile .mobile-bottom-nav.duo-back-only {
+  z-index: 95;
+}
+.wx-mobile .mobile-bottom-nav.duo-back-only .duo-lens { display: none; }
+.wx-mobile .mobile-bottom-nav.duo-back-only .mobile-nav-item {
+  color: var(--select-text);
+  font-weight: 600;
+}
+.wx-mobile.duo-session-open .mobile-bottom-nav.duo-back-only .mobile-nav-item {
+  color: #ffffff;
+}
+
+/* 会话铺满到右边缘：单聊/群聊 overlay 不再右让 rail 带与 env 安全区，
+   返回胶囊悬浮其上；输入框铺满（右 margin 只留 10，不吃 env 大值） */
+@media (min-width: 560px) {
+  .wx-mobile { padding-right: 84px; }
+  .wx-mobile .inline-modal.direct-fullscreen-overlay { padding-right: 0; }
+  .wx-mobile .direct-fullscreen-overlay .group-composer {
+    margin-right: 10px;
+    margin-left: 10px;
+  }
+  .wx-mobile > .group-chat-stage .group-composer {
+    margin-right: 10px;
+    margin-left: 10px;
+  }
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal.direct-fullscreen-overlay {
+  padding-right: 0;
+}
+:root[data-duo-rail="1"] .wx-mobile .direct-fullscreen-overlay .group-composer,
+:root[data-duo-rail="1"] .wx-mobile > .group-chat-stage .group-composer {
+  margin-right: 10px;
+  margin-left: 10px;
+}
+/* 单聊顶栏：右侧只避状态簇（env），不再叠加 rail 带；标题区铺满 */
+:root[data-duo-rail="1"] .wx-mobile .direct-fullscreen-overlay .wx-mob-chat-header {
+  padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
+}
+
+/* 弹窗（设置等）横屏右边截断：卡片不超视口，内容可收缩，
+   右侧让出 rail/状态簇，输入框 min-width 归零 */
+@media (min-width: 560px) {
+  .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+    padding-right: 84px;
+    box-sizing: border-box;
+  }
+  .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: hidden;
+  }
+  .wx-mobile .inline-modal .modal-card input,
+  .wx-mobile .inline-modal .modal-card textarea,
+  .wx-mobile .inline-modal .modal-card select {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .wx-mobile .settings-tab-body { margin-right: 0; padding-right: 2px; }
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+  padding-right: 76px;
+  box-sizing: border-box;
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+/* hark 额度文案不截断：外屏与内屏竖向也允许换行，重置落第二行 */
+:root[data-duo-rail="1"] .wx-mobile .wx-quota-strip { flex-wrap: wrap; row-gap: 1px; }
+@media (min-width: 560px) and (max-width: 859px) {
+  .wx-mobile .wx-quota-strip { flex-wrap: wrap; row-gap: 1px; }
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-quota-text {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  flex: 1 1 auto;
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-quota-reset {
+  margin-left: 0;
+  max-width: none;
+  flex: 0 1 auto;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+@media (min-width: 560px) and (max-width: 859px) {
+  .wx-mobile .wx-quota-text {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    flex: 1 1 auto;
+  }
+  .wx-mobile .wx-quota-reset {
+    margin-left: 0;
+    max-width: none;
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* 下半屏空白填充：额度总览外屏与横屏左列也显示（内屏竖向已有） */
+:root[data-duo-rail="1"] .quota-overview-card {
+  display: block;
+  margin: 14px 10px 6px;
+  padding: 12px 14px 6px;
+  border-radius: 16px;
+  background: var(--lg-mob-card-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--lg-mob-card-shadow);
+}
+@media (min-width: 860px) {
+  .wx-mobile.duo-split .quota-overview-card {
+    display: block;
+    margin: 14px 10px 6px;
+    padding: 12px 14px 6px;
+    border-radius: 16px;
+    background: var(--lg-mob-card-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--lg-mob-card-shadow);
+  }
+  .wx-mobile.duo-split .quota-overview-sub {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+/* 总览卡内部样式在外屏/横屏复用内屏竖向定义之外的兜底 */
+:root[data-duo-rail="1"] .quota-overview-head,
+.wx-mobile.duo-split .quota-overview-head {
+  font-size: 13px;
+  font-weight: 680;
+  color: var(--wx-mob-text);
+  margin-bottom: 6px;
+}
+:root[data-duo-rail="1"] .quota-overview-row,
+.wx-mobile.duo-split .quota-overview-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  cursor: pointer;
+}
+:root[data-duo-rail="1"] .quota-overview-row + .quota-overview-row,
+.wx-mobile.duo-split .quota-overview-row + .quota-overview-row {
+  border-top: 1px solid var(--glass-inner-border);
+}
+:root[data-duo-rail="1"] .quota-overview-avatar,
+.wx-mobile.duo-split .quota-overview-avatar {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #64748b, #475569);
+}
+:root[data-duo-rail="1"] .quota-overview-avatar img,
+.wx-mobile.duo-split .quota-overview-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+:root[data-duo-rail="1"] .quota-overview-meta,
+.wx-mobile.duo-split .quota-overview-meta { flex: 1; min-width: 0; }
+:root[data-duo-rail="1"] .quota-overview-top,
+.wx-mobile.duo-split .quota-overview-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+:root[data-duo-rail="1"] .quota-overview-name,
+.wx-mobile.duo-split .quota-overview-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--wx-mob-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-duo-rail="1"] .quota-overview-main,
+.wx-mobile.duo-split .quota-overview-main {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--select-text);
+}
+:root[data-duo-rail="1"] .quota-overview-main.is-muted,
+.wx-mobile.duo-split .quota-overview-main.is-muted {
+  color: var(--wx-mob-muted);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+:root[data-duo-rail="1"] .quota-overview-sub,
+.wx-mobile.duo-split .quota-overview-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wx-mob-sub);
+}
+:root[data-duo-rail="1"] .quota-overview-bar,
+.wx-mobile.duo-split .quota-overview-bar {
+  display: block;
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+:root[data-duo-rail="1"] .quota-overview-bar > i,
+.wx-mobile.duo-split .quota-overview-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--select);
+}
+
+/* 联系人行操作钮触摸区放大（铅笔点不动的一部分） */
+@media (min-width: 560px) {
+  .wx-mobile .account-row .action-icon-btn { width: 36px; height: 36px; }
+}
+:root[data-duo-rail="1"] .wx-mobile .account-row .action-icon-btn {
+  width: 36px;
+  height: 36px;
+}
+
+/* 列表滚动区底部留白加大，额度卡不被筛选胶囊截断 */
+:root[data-duo-rail="1"] .wx-mobile .mobile-im-scroll {
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 560px) {
+  .wx-mobile .mobile-im-scroll {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+}

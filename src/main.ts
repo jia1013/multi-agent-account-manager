@@ -2457,13 +2457,9 @@ type ChatFilterPrefs = {
   order: string[];
   hidden: string[];
 };
-let chatPlatformFilter: string = (() => {
-  try {
-    return localStorage.getItem(CHAT_PLATFORM_FILTER_KEY) || "all";
-  } catch {
-    return "all";
-  }
-})();
+// Duo 验收：启动默认「全部」，不恢复上次筛选（曾只剩 Hermes/Rocky+three，
+// 横屏左右对不上）。会话内切换仍保存，但下次启动一律回全部。
+let chatPlatformFilter: string = "all";
 let chatFilterPrefs: ChatFilterPrefs = (() => {
   try {
     const raw = localStorage.getItem(CHAT_FILTER_PREFS_STORAGE_KEY);
@@ -4883,10 +4879,20 @@ function syncDuoRailMode(platform: ManagerSnapshot["platform"] | undefined): voi
     document.body.appendChild(duoRailProbe);
   }
   const insetRight = Number.parseFloat(getComputedStyle(duoRailProbe).paddingRight) || 0;
+  const wasDuoRail = rootEl.dataset.duoRail === "1";
   if (insetRight > 0) {
     rootEl.dataset.duoRail = "1";
   } else {
     delete rootEl.dataset.duoRail;
+  }
+  // 启动初期 safe-area 可能晚到：形态一变就重渲染，清掉上游 lens 的
+  // 旧内联定位，避免 rail 错位重叠几秒等下一次快照才恢复。
+  if (wasDuoRail !== (insetRight > 0)) {
+    delete duoLensPrev.rail;
+    delete duoLensPrev.filter;
+    if (snapshot && isMobilePlatform(snapshot.platform)) {
+      rerenderPreservingScroll();
+    }
   }
 }
 
@@ -13365,6 +13371,34 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   `;
 }
 
+// Duo 进会话（网页会话/单聊/群聊）侧边只保留返回，消息/联系人/我去掉；
+// 与原生悬浮胶囊同语义。非 Duo 普通形态保持三 tab 底栏。
+function renderMobileNavHtml(unreadTotal: number, anyGroupNeedsAuth: boolean, hasAppUpdate: boolean): string {
+  const backOnly = duoRailShowBack && isDuoCapsuleMode();
+  if (backOnly) {
+    return `
+          <nav class="mobile-bottom-nav duo-back-only" aria-label="${tHtml("主导航")}">
+            <button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>
+          </nav>`;
+  }
+  return `
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("消息")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-label">${tHtml("联系人")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+          </nav>`;
+}
+
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
@@ -13466,21 +13500,7 @@ function render(): void {
         <div class="mobile-shell mobile-im-shell wx-mobile duo-split ${duoWebSessionOpen ? "duo-session-open" : ""}">
           <div class="mobile-im-body">${renderMobileMessagesTab(snapshot)}</div>
           <div class="duo-split-stage">${renderMobileWideStage(snapshot, provider)}</div>
-          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
-            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("消息")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("联系人")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("我")}</span>
-            </button>
-          </nav>
+${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -13495,21 +13515,7 @@ function render(): void {
             <div class="lg-blob lg-blob-3"></div>
           </div>
           ${renderGroupRightStage(snapshot)}
-          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
-            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("消息")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("联系人")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("我")}</span>
-            </button>
-          </nav>
+${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -13530,21 +13536,7 @@ function render(): void {
             <div class="lg-blob lg-blob-3"></div>
           </div>
           <div class="mobile-im-body">${mobileBodyHtml}</div>
-          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
-            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("消息")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("联系人")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("我")}</span>
-            </button>
-          </nav>
+${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -13595,13 +13587,9 @@ function render(): void {
     const enterKey = isMobile
       ? `${formBucket}:${mobileTab}:${showMobileGroupStage ? "group" : ""}:${modal.kind}`
       : `desktop:${desktopTab}`;
-    if (lastEnterAnimKey !== null && lastEnterAnimKey !== enterKey) {
-      document
-        .querySelector<HTMLElement>(
-          ".wx-mobile .mobile-im-body, .wx-mobile.duo-split .duo-split-stage, .wx-mobile > .group-chat-stage, .wx-desktop .wx-middle-col"
-        )
-        ?.classList.add("duo-enter");
-    }
+    // Duo 验收：切 tab/开弹窗/折叠时新旧画面重影，根源是整页淡入位移
+    // 与玻璃 backdrop 叠加。移动端不再加 duo-enter，画面直接落定。
+    void lastEnterAnimKey;
     lastEnterAnimKey = enterKey;
   }
   if (!isMobilePlatform(snapshot.platform)) {
@@ -14266,7 +14254,15 @@ function settleDuoLens(container: HTMLElement, kind: DuoSlideKind, animate = tru
   const items = duoSlideItems(container, kind);
   const active =
     items.find((el) => el.classList.contains("active")) ?? items[0];
-  if (!active) return;
+  if (!active) {
+    // 只剩返回的胶囊没有选中项：藏透镜，防灰圆残影
+    const lens = container.querySelector<HTMLElement>(":scope > .duo-lens");
+    if (lens) lens.style.opacity = "0";
+    delete duoLensPrev[kind];
+    return;
+  }
+  const lensEl = container.querySelector<HTMLElement>(":scope > .duo-lens");
+  if (lensEl) lensEl.style.opacity = "";
   const r = active.getBoundingClientRect();
   paintDuoLens(container, kind, r.left + r.width / 2, r.top + r.height / 2, animate);
   items.forEach((el) => el.classList.remove("duo-slide-current"));
@@ -14444,7 +14440,12 @@ function attachDuoCapsules(): void {
     const lens = ensureDuoLens(container);
     if (duoSlide?.sliding && duoSlide.kind === kind) return;
     const prev = duoLensPrev[kind];
-    if (prev) {
+    const rect = container.getBoundingClientRect();
+    if (prev && (Math.abs(prev.w - rect.width) > rect.width * 0.6 || prev.x > rect.width || prev.y > rect.height)) {
+      // 折叠/旋转后旧透镜坐标失效：直接落定，不从半截位置滑入
+      delete duoLensPrev[kind];
+      settleDuoLens(container, kind, false);
+    } else if (prev) {
       // 新节点先摆到上一帧位置，下一帧弹簧滑到当前项（点按切换也有滑动感）
       lens.style.width = `${prev.w}px`;
       lens.style.height = `${prev.h}px`;
@@ -14463,6 +14464,28 @@ function attachDuoCapsules(): void {
 let duoRowTapSuppressUntil = 0;
 function attachMobileRowTap(): void {
   if (!isMobilePlatform(snapshot?.platform)) return;
+  // 联系人行操作钮（编辑铅笔/删除/轻量等）：全量重渲染换节点会吞 click，
+  // 与列表卡同法 pointerup 小位移短按直接触发并抑制合成 click。
+  document
+    .querySelectorAll<HTMLElement>(".account-row .row-ops button, .group-row .row-ops button")
+    .forEach((btn) => {
+      let downX = 0, downY = 0, downT = 0;
+      btn.addEventListener("pointerdown", (ev) => {
+        downX = ev.clientX; downY = ev.clientY; downT = Date.now();
+      }, { passive: true });
+      btn.addEventListener("pointerup", (ev) => {
+        if ((btn as HTMLButtonElement).disabled) return;
+        if (Date.now() - downT > 500 || Math.hypot(ev.clientX - downX, ev.clientY - downY) > 10) return;
+        duoRowTapSuppressUntil = Date.now() + 400;
+        btn.click();
+      }, { passive: true });
+      btn.addEventListener("click", (ev) => {
+        if (ev.isTrusted && Date.now() < duoRowTapSuppressUntil) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      }, true);
+    });
   document.querySelectorAll<HTMLElement>(".wx-mob-chat-row").forEach((row) => {
     row.addEventListener("click", (ev) => {
       if (Date.now() < duoRowTapSuppressUntil && !(ev as PointerEvent).isTrusted) {
@@ -19887,7 +19910,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     row.addEventListener("click", async (ev) => {
       if (
-        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id]") ||
+        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id], button, a, input") ||
         Date.now() < suppressMobileRowClickUntilMs
       ) {
         return;
@@ -23345,7 +23368,14 @@ async function bootstrap(): Promise<void> {
     };
     syncIosViewport();
     syncDuoRailMode(snapshot?.platform);
-    window.visualViewport?.addEventListener("resize", syncIosViewport);
+    // 启动初期 safe-area 可能数百毫秒后才稳定，补几次探针防 rail 错位
+    [80, 250, 600, 1200].forEach((ms) =>
+      window.setTimeout(() => syncDuoRailMode(snapshot?.platform), ms)
+    );
+    window.visualViewport?.addEventListener("resize", () => {
+      syncIosViewport();
+      syncDuoRailMode(snapshot?.platform);
+    });
     window.visualViewport?.addEventListener("scroll", syncIosViewport);
     window.addEventListener("resize", handleRotateOrResize);
     // 跨 860 断点（折叠/旋转）：单聊 modal 与内嵌舞台互转，其余重渲染
