@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duo-set-desktop-ua"
+description = "Enables the duo_set_desktop_ua command without any pre-configured scope."
+commands.allow = ["duo_set_desktop_ua"]
+
+[[permission]]
+identifier = "deny-duo-set-desktop-ua"
+description = "Denies the duo_set_desktop_ua command without any pre-configured scope."
+commands.deny = ["duo_set_desktop_ua"]

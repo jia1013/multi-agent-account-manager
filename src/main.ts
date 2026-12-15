@@ -5069,6 +5069,25 @@ function syncDuoSessionHidden(force = false): void {
   });
 }
 
+// 桌面 UA 实验开关（默认关）：开启后 Muse/Hark 会话 webview 用
+// 桌面 Safari UA，看网页是否切宽屏响应式布局。风险：可能触发
+// 登录风控、触控目标变小、布局突变；弹窗登录仍走移动 UA。
+// 切换后需重新打开会话生效。
+const DUO_DESKTOP_UA_KEY = "duo_desktop_ua_experiment";
+let duoDesktopUaEnabled = (() => {
+  try { return localStorage.getItem(DUO_DESKTOP_UA_KEY) === "1"; } catch { return false; }
+})();
+let duoDesktopUaSignature = "";
+function syncDuoDesktopUa(force = false): void {
+  if (snapshot?.platform !== "ios") return;
+  const signature = duoDesktopUaEnabled ? "1" : "0";
+  if (!force && signature === duoDesktopUaSignature) return;
+  duoDesktopUaSignature = signature;
+  invoke("duo_set_desktop_ua", { enabled: duoDesktopUaEnabled }).catch(() => {
+    duoDesktopUaSignature = "";
+  });
+}
+
 function closeDuoWebSession(): void {
   if (!duoWebSessionOpen) return;
   duoWebSessionOpen = false;
@@ -10514,6 +10533,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${collectDashboardAlertItems(state).length > 0 ? `<span class="me-update-badge">${tHtml("{0} 提醒", collectDashboardAlertItems(state).length)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="duo-desktop-ua-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_DASHBOARD}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("桌面 UA 实验（Duo 宽屏）")}</span>
+              <span class="me-cell-sub">${tHtml("会话网页用桌面 Safari UA 看是否切宽屏布局；默认关，切换后重开会话生效，可能触发登录风控")}</span>
+            </span>
+            <span class="me-cell-val">${duoDesktopUaEnabled ? tHtml("开") : tHtml("关")}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
           <button id="open-custom-provider-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_PLUS}</span>
             <span class="me-cell-main">
@@ -13616,6 +13644,7 @@ ${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
 
   bindEvents(snapshot, provider);
   syncDuoSessionHidden();
+  syncDuoDesktopUa();
   transplantDuoCapsule();
   attachDuoCapsules();
   attachMobileRowTap();
@@ -22156,6 +22185,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#open-dashboard-btn")?.addEventListener("click", () => {
     void openDashboardModal();
+  });
+  document.querySelector("#duo-desktop-ua-btn")?.addEventListener("click", () => {
+    duoDesktopUaEnabled = !duoDesktopUaEnabled;
+    try { localStorage.setItem(DUO_DESKTOP_UA_KEY, duoDesktopUaEnabled ? "1" : "0"); } catch {}
+    syncDuoDesktopUa(true);
+    render();
   });
   document.querySelector("#open-custom-provider-btn")?.addEventListener("click", () => {
     void openCustomProviderModal();

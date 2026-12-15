@@ -131,6 +131,7 @@
     "allow-duo-set-native-rail",
     "allow-duo-close-session",
     "allow-duo-set-session-hidden",
+    "allow-duo-set-desktop-ua",
     "allow-test-webdav-sync",
     "allow-push-webdav-sync",
     "allow-pull-webdav-sync",

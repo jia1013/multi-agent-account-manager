@@ -2167,6 +2167,26 @@ async fn duo_set_session_hidden(
 }
 
 #[tauri::command]
+async fn duo_set_desktop_ua(
+  app: AppHandle,
+  webview: tauri::Webview,
+  enabled: bool,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以设置 Duo 桌面 UA 实验".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    crate::platform::mobile::duo_set_desktop_ua(&app, enabled).await
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = (app, enabled);
+    Err("Duo 桌面 UA 实验仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
 async fn duo_close_session(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以关闭 Duo 会话".to_string());
@@ -3331,6 +3351,7 @@ pub fn run() {
       duo_set_native_rail,
       duo_close_session,
       duo_set_session_hidden,
+      duo_set_desktop_ua,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

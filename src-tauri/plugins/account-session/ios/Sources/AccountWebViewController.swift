@@ -487,6 +487,18 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   private static let safariUserAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+  // 桌面 UA 实验（设置开关，默认关）：看 Muse/Hark 网页是否切
+  // 宽屏响应式布局。仅实验开启且 Muse/Hark 会话时使用，弹窗
+  // （登录/OAuth）保持移动 UA，避免登录风控与触控布局突变。
+  private static let desktopSafariUserAgent =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+  var effectiveUserAgent: String {
+    if isDarkSession,
+       UserDefaults.standard.bool(forKey: "duoDesktopUaExperiment") {
+      return Self.desktopSafariUserAgent
+    }
+    return Self.safariUserAgent
+  }
 
   init(initialSpec: MobileAccountSessionSpec) {
     self.currentSpec = initialSpec
@@ -1037,7 +1049,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     wv.navigationDelegate = self
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
-    wv.customUserAgent = Self.safariUserAgent
+    wv.customUserAgent = effectiveUserAgent
     wv.translatesAutoresizingMaskIntoConstraints = false
     contentContainer.addSubview(wv)
     NSLayoutConstraint.activate([

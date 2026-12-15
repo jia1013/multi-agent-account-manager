@@ -53,6 +53,10 @@ private struct DuoSetSessionHiddenArgs: Decodable {
   let hidden: Bool
 }
 
+private struct DuoSetDesktopUaArgs: Decodable {
+  let enabled: Bool
+}
+
 private struct OpenSessionArgs: Decodable {
   let providerId: String
   let providerName: String
@@ -401,6 +405,16 @@ public class AccountSessionPlugin: Plugin {
         AccountSessionCoordinator.shared.setEmbeddedSessionHidden(args.hidden)
         invoke.resolve()
       }
+    } catch {
+      invoke.reject(error.localizedDescription)
+    }
+  }
+
+  @objc public func duoSetDesktopUa(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(DuoSetDesktopUaArgs.self)
+      UserDefaults.standard.set(args.enabled, forKey: "duoDesktopUaExperiment")
+      invoke.resolve()
     } catch {
       invoke.reject(error.localizedDescription)
     }
