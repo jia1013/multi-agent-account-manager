@@ -10533,15 +10533,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${collectDashboardAlertItems(state).length > 0 ? `<span class="me-update-badge">${tHtml("{0} 提醒", collectDashboardAlertItems(state).length)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="duo-desktop-ua-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_DASHBOARD}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("桌面 UA 实验（Duo 宽屏）")}</span>
-              <span class="me-cell-sub">${tHtml("会话网页用桌面 Safari UA 看是否切宽屏布局；默认关，切换后重开会话生效，可能触发登录风控")}</span>
-            </span>
-            <span class="me-cell-val">${duoDesktopUaEnabled ? tHtml("开") : tHtml("关")}</span>
-            <span class="me-cell-arrow">›</span>
-          </button>
           <button id="open-custom-provider-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_PLUS}</span>
             <span class="me-cell-main">
@@ -10728,7 +10719,12 @@ function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (acc.providerId === "cue" || acc.providerId === "xiaodou") return true;
   if (acc.providerId === "dot") return Boolean(acc.lightweightChat) || isMobilePlatform(snapshot?.platform);
   if (acc.authState !== "authenticated") return false;
-  return (acc.providerId === "hark" || acc.providerId === "muse") && Boolean(acc.lightweightChat);
+  // Duo 决策：iOS 上 Muse/Hark 聊天默认走原生协议单聊（自绘界面
+  // 三形态铺满），网页会话只作登录/兜底入口（单聊顶栏「网页」切换）。
+  return (
+    (acc.providerId === "hark" || acc.providerId === "muse") &&
+    (Boolean(acc.lightweightChat) || snapshot?.platform === "ios")
+  );
 }
 
 type DirectShellConfig = {
@@ -19078,6 +19074,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
     const switchBackToWebView = async () => {
+      if (
+        snapshot?.platform === "ios" &&
+        (activeDirectPid === "muse" || activeDirectPid === "hark")
+      ) {
+        // iOS 默认原生协议，网页只是本次会话兜底入口：直接打开
+        // 网页会话，不动 lightweight 标志，下次点开仍回原生。
+        if (modal.kind === "cue-auth") {
+          await setModal({ kind: "none" });
+        }
+        duoWebSessionOpen = true;
+        render();
+        return;
+      }
       if (modal.kind === "cue-auth") {
         await setModal({ kind: "none" });
       }

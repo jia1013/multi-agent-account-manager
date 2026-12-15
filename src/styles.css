@@ -15888,3 +15888,16 @@ body.wx-col-resizing * {
   -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent 100%);
   mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent 100%);
 }
+
+/* ===== Duo 第十轮 C：原生协议单聊半开 =====
+   单聊 modal 上半屏内容、输入框落下半屏（group-composer 既有
+   半开固定位）；甲板跟随主题（单聊非深色会话），输入框浅色玻璃。 */
+:root[data-duo-half="portrait"] .wx-mobile:not(.duo-session-open) .group-composer {
+  background: color-mix(in srgb, var(--glass-surface) 94%, var(--list-bg));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  color: var(--wx-mob-text);
+}
+:root[data-duo-half="portrait"] .wx-mobile .inline-modal.direct-fullscreen-overlay .group-messages {
+  padding-bottom: 18px;
+}
