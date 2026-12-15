@@ -2458,7 +2458,11 @@ type ChatFilterPrefs = {
   hidden: string[];
 };
 // Duo 验收：启动默认「全部」，不恢复上次筛选（曾只剩 Hermes/Rocky+three，
-// 横屏左右对不上）。会话内切换仍保存，但下次启动一律回全部。
+// 横屏左右对不上）。筛选只活在本次会话内，不再落盘；启动时清掉
+// 旧版本写入的键，防任何路径把它读回来。
+try {
+  localStorage.removeItem(CHAT_PLATFORM_FILTER_KEY);
+} catch {}
 let chatPlatformFilter: string = "all";
 let chatFilterPrefs: ChatFilterPrefs = (() => {
   try {
@@ -2492,12 +2496,8 @@ function saveChatFilterPrefs(next: ChatFilterPrefs): void {
 }
 
 function setChatPlatformFilter(next: string): void {
+  // 不持久化：下次启动默认全部（见上方说明）
   chatPlatformFilter = next;
-  try {
-    localStorage.setItem(CHAT_PLATFORM_FILTER_KEY, next);
-  } catch {
-    // ignore storage errors
-  }
 }
 
 const mobileCollapsedGroups = new Set<string>(loadStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY));
@@ -9804,11 +9804,13 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
 // 内屏竖向（560–859）列表下方额度总览：接真实 quotaDetail/quotaPercent，
 // 无数据账号（API/CLI、自定义站点、未同步）显示暂无，严禁编造。
 // 外屏与横向由 CSS 隐藏（横向左列已有筛选胶囊）。
-function renderMobileQuotaOverview(state: ManagerSnapshot): string {
+function renderMobileQuotaOverview(state: ManagerSnapshot, filter: string = "all"): string {
   const providerMap = new Map(state.providers.map((p) => [p.id, p]));
   const rows: string[] = [];
 
   for (const acc of state.accounts) {
+    // 筛选态总览只列当前分类（群聊筛选列全部填充下半屏），不再整卡消失
+    if (filter !== "all" && filter !== "group" && acc.providerId !== filter) continue;
     const prov = providerMap.get(acc.providerId);
     if (prov && !prov.enabled) continue;
     const presence = resolveAccountPresence(state, acc);
@@ -9895,6 +9897,7 @@ function renderMobileQuotaOverview(state: ManagerSnapshot): string {
   }
 
   for (const ext of state.externalAgents ?? []) {
+    if (filter !== "all" && filter !== "group" && filter !== "external") continue;
     rows.push(`
       <div class="quota-overview-row" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
         <span class="quota-overview-avatar" style="${avatarGradientStyle(`ext:${ext.id}`)}">${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
@@ -10241,7 +10244,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>` : ""}
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
-    <div class="mobile-im-scroll">${bodyHtml}${!q && effectiveFilter === "all" ? renderMobileQuotaOverview(state) : ""}</div>
+    <div class="mobile-im-scroll">${bodyHtml}${!q ? renderMobileQuotaOverview(state, effectiveFilter) : ""}</div>
   `;
 }
 

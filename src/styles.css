@@ -15417,3 +15417,103 @@ body.wx-col-resizing * {
 @media (min-width: 560px) {
   .wx-mobile:has(> .group-chat-stage) { padding-right: 0; }
 }
+
+/* ===== Duo 第六轮 A：弹窗三形态统一限界 + 筛选/总览留白 =====
+   根因：移动弹窗是底部 sheet 全宽贴边（width:100%/max-height:86vh），
+   横屏伸到右侧状态簇下、内屏竖/外屏贴左右边、大脑卡 tab-body
+   被卡高截断且嵌套滚动够不着 API Key 行。改为居中卡：四边留距、
+   右让 rail/状态簇、限宽 640、限高为遮罩内高、内部可滚。
+   关弹窗重影：卡片去 backdrop blur 与位移动画，实色玻璃面。 */
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 18px)
+    16px
+    calc(env(safe-area-inset-bottom, 0px) + 18px)
+    16px;
+}
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card {
+  width: min(640px, 100%);
+  max-width: 640px;
+  max-height: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: 24px;
+  border-bottom: 1px solid var(--glass-border);
+  padding: 20px 18px 18px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: none;
+  transform: none;
+}
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card::before {
+  display: none;
+}
+/* 设置/大脑卡：卡本身不滚，tab-body 独立滚、页脚常驻，
+   API Key 等行滚得到、保存钮不被截到卡外 */
+.wx-mobile .inline-modal .settings-modal-card,
+.wx-mobile .inline-modal .brain-modal-card {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wx-mobile .inline-modal .settings-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  margin-right: 0;
+  padding-right: 2px;
+  padding-bottom: 8px;
+}
+.wx-mobile .inline-modal .modal-footer {
+  flex: none;
+  padding-top: 10px;
+  margin-top: 4px;
+}
+.wx-mobile .inline-modal .modal-card input,
+.wx-mobile .inline-modal .modal-card textarea,
+.wx-mobile .inline-modal .modal-card select {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* Duo 形态右让 rail + 状态簇：右内边距取 rail 带与安全区较大者 */
+@media (min-width: 560px) {
+  .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+    padding-right: max(100px, calc(env(safe-area-inset-right, 0px) + 18px));
+    padding-left: max(18px, calc(env(safe-area-inset-left, 0px) + 12px));
+  }
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+  padding-right: max(92px, calc(env(safe-area-inset-right, 0px) + 18px));
+  padding-left: max(16px, calc(env(safe-area-inset-left, 0px) + 12px));
+}
+/* 快捷菜单同样不钻状态簇下 */
+:root[data-duo-rail="1"] .wx-mobile .mobile-quick-menu {
+  right: max(88px, calc(env(safe-area-inset-right, 0px) + 12px));
+  max-width: calc(100vw - 120px);
+}
+@media (min-width: 560px) {
+  .wx-mobile .mobile-quick-menu {
+    right: max(96px, calc(env(safe-area-inset-right, 0px) + 12px));
+    max-width: calc(100vw - 128px);
+  }
+}
+/* 额度总览不被底部筛选胶囊挡：滚动区底部留白 = 胶囊高+底距+余量，
+   总览卡自身再留底距（Hermes 行曾被挡一半） */
+:root[data-duo-rail="1"] .wx-mobile .mobile-im-scroll {
+  padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 560px) {
+  .wx-mobile .mobile-im-scroll {
+    padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  }
+}
+.quota-overview-card {
+  margin-bottom: 18px;
+}
