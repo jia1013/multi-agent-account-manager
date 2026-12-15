@@ -4959,6 +4959,27 @@ function applyDuoState(state: DuoStatePayload | null | undefined): void {
     rootEl.style.removeProperty("--duo-occ-w");
     rootEl.style.removeProperty("--duo-occ-h");
   }
+  // 半开折叠模式：铰链 partiallyOpen + division 折痕 active +
+  // 折痕中心在窗口中段，三者齐才进半开布局（与原生
+  // DuoBridge.halfOpenFoldFrame 同判据）；任一缺失回退普通布局。
+  // 横折痕=竖屏半开（上内容下控制），竖折痕=横屏半开（左右分）。
+  const halfCenterOk =
+    state.foldActive &&
+    state.windowWidth > 0 &&
+    state.windowHeight > 0 &&
+    (state.foldOrientation === "horizontal"
+      ? (state.foldY + state.foldHeight / 2) / state.windowHeight > 0.25 &&
+        (state.foldY + state.foldHeight / 2) / state.windowHeight < 0.75
+      : state.foldOrientation === "vertical"
+        ? (state.foldX + state.foldWidth / 2) / state.windowWidth > 0.25 &&
+          (state.foldX + state.foldWidth / 2) / state.windowWidth < 0.75
+        : false);
+  if (state.hingeStatus === "partiallyOpen" && halfCenterOk) {
+    rootEl.dataset.duoHalf =
+      state.foldOrientation === "horizontal" ? "portrait" : "landscape";
+  } else {
+    delete rootEl.dataset.duoHalf;
+  }
   // 原生悬浮胶囊只在网页会话打开时显示（盖在会话之上，CSS rail
   // 被原生子 VC 挡住够不着）；它真实显示时隐藏 CSS rail 防双 rail，
   // 不可用/未显示时 CSS rail 保留作回退（会话框让出 rail 带）。
@@ -4966,7 +4987,7 @@ function applyDuoState(state: DuoStatePayload | null | undefined): void {
   // 不等第二次折叠才落到正确形态（防第一次跳外屏、rail 半截错位）
   const formBucket =
     state.windowWidth > 0
-      ? `${state.windowWidth < 560 ? "outer" : state.windowWidth < DUO_WIDE_BREAKPOINT_PX ? "inner-portrait" : "inner-wide"}:${state.hingeStatus}`
+      ? `${state.windowWidth < 560 ? "outer" : state.windowWidth < DUO_WIDE_BREAKPOINT_PX ? "inner-portrait" : "inner-wide"}:${state.hingeStatus}:${rootEl.dataset.duoHalf ?? "flat"}`
       : "";
   if (formBucket && lastDuoFormBucket && formBucket !== lastDuoFormBucket) {
     delete duoLensPrev.rail;

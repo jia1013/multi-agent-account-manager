@@ -15517,3 +15517,128 @@ body.wx-col-resizing * {
 .quota-overview-card {
   margin-bottom: 18px;
 }
+
+/* ===== Duo 第六轮 B：半开折叠模式 =====
+   触发：data-duo-half（铰链 partiallyOpen + 折痕 active + 中心在
+   中段，main.ts 与原生同判据）。桥不可用时不命中，回退普通布局。
+   竖屏半开（横折痕）：上半屏内容、下半屏控制区，折痕作分界，
+   仿 B 站桌面模式。横屏半开（竖折痕）：左右分而非上下分——
+   横屏宽度够、双栏已是该形态，上下分会把聊天高度压到一半；
+   左列表/右会话，折痕作 gutter。 */
+
+/* 折痕 gutter 带：半开时在折痕处留一条不可交互分界 */
+:root[data-duo-half] .wx-mobile::before {
+  content: "";
+  position: fixed;
+  pointer-events: none;
+  z-index: 40;
+  background: color-mix(in srgb, var(--wx-mob-text) 8%, transparent);
+}
+:root[data-duo-half="portrait"] .wx-mobile::before {
+  left: 0;
+  right: 0;
+  top: var(--duo-fold-y, 50dvh);
+  height: max(var(--duo-fold-h, 0px), 2px);
+}
+:root[data-duo-half="landscape"] .wx-mobile::before {
+  top: 0;
+  bottom: 0;
+  left: var(--duo-fold-x, 50vw);
+  width: max(var(--duo-fold-w, 0px), 2px);
+}
+
+/* --- 竖屏半开：内容上半屏 --- */
+:root[data-duo-half="portrait"] .wx-mobile {
+  padding-right: 0;
+}
+:root[data-duo-half="portrait"] .wx-mobile .mobile-im-body {
+  flex: none;
+  height: var(--duo-fold-y, 50dvh);
+  max-height: var(--duo-fold-y, 50dvh);
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+:root[data-duo-half="portrait"] .wx-mobile > .group-chat-stage,
+:root[data-duo-half="portrait"] .wx-mobile > .right-placeholder {
+  flex: none;
+  height: var(--duo-fold-y, 50dvh);
+  max-height: var(--duo-fold-y, 50dvh);
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding-bottom: 0;
+}
+:root[data-duo-half="portrait"] .wx-mobile .inline-modal.direct-fullscreen-overlay {
+  bottom: auto;
+  height: var(--duo-fold-y, 50dvh);
+  padding-right: 0;
+}
+:root[data-duo-half="portrait"] .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+/* 下半屏控制区：筛选胶囊贴折痕下、rail 在下半屏右侧居中、
+   群聊/单聊输入框落下半屏底部（键盘弹起时回流，不被固定位遮挡） */
+:root[data-duo-half="portrait"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  top: calc(var(--duo-fold-y, 50dvh) + var(--duo-fold-h, 0px) + 18px);
+  bottom: auto;
+  left: 12px;
+  right: 88px;
+  width: auto;
+}
+:root[data-duo-half="portrait"] .wx-mobile .mobile-bottom-nav {
+  top: calc(
+    var(--duo-fold-y, 50dvh) + var(--duo-fold-h, 0px) +
+      (100dvh - var(--duo-fold-y, 50dvh) - var(--duo-fold-h, 0px)) / 2
+  );
+  bottom: auto;
+  transform: translateY(-50%);
+}
+:root[data-duo-half="portrait"] .wx-mobile .group-composer {
+  position: fixed;
+  left: 10px;
+  right: 88px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  z-index: 56;
+  margin: 0;
+}
+:root.ios-kb-open[data-duo-half="portrait"] .wx-mobile .group-composer {
+  position: static;
+}
+/* 上半屏列表滚动区不再为底部胶囊留白（胶囊已在下半屏） */
+:root[data-duo-half="portrait"] .wx-mobile .mobile-im-scroll {
+  padding-bottom: 18px;
+}
+/* 弹窗只占上半屏，不跨折痕 */
+:root[data-duo-half="portrait"] .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+  padding-bottom: calc(100dvh - var(--duo-fold-y, 50dvh) + 18px);
+}
+
+/* --- 横屏半开：左右分，折痕作 gutter --- */
+:root[data-duo-half="landscape"] .wx-mobile.duo-split .mobile-im-body {
+  width: var(--duo-fold-x, 50vw);
+  max-width: var(--duo-fold-x, 50vw);
+}
+:root[data-duo-half="landscape"] .wx-mobile.duo-split .duo-split-stage {
+  margin-left: var(--duo-fold-w, 0px);
+}
+:root[data-duo-half="landscape"] .wx-mobile.duo-split .wx-chat-filter-bar.is-mobile {
+  width: calc(var(--duo-fold-x, 50vw) - 24px);
+}
+:root[data-duo-half="landscape"] .wx-mobile:not(.duo-split) .mobile-im-body {
+  width: var(--duo-fold-x, 50vw);
+  max-width: var(--duo-fold-x, 50vw);
+  margin-left: 0;
+  margin-right: auto;
+}
+:root[data-duo-half="landscape"] .wx-mobile > .group-chat-stage {
+  margin-left: calc(var(--duo-fold-x, 50vw) + var(--duo-fold-w, 0px));
+  width: auto;
+  max-width: none;
+}
+/* 弹窗只占折痕左侧，不跨折痕 */
+:root[data-duo-half="landscape"] .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) {
+  padding-right: calc(100vw - var(--duo-fold-x, 50vw) + 18px);
+}
