@@ -14908,3 +14908,67 @@ body.wx-col-resizing * {
   background: var(--select-soft);
   color: var(--select-text);
 }
+
+/* ===== Duo 第三轮修复：CSS 胶囊 rail + 白边 + pill 居中 ===== */
+/* 筛选 pill 文字居中（flex:1 拉满后缺 justify-content 导致靠左） */
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  justify-content: center;
+  text-align: center;
+  align-items: center;
+}
+/* 侧边 rail 与底部筛选胶囊同套玻璃：透亮底 + 浅色选中 pill */
+@media (min-width: 560px) {
+  .wx-mobile .mobile-bottom-nav {
+    background: var(--glass-surface);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+    backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+    -webkit-backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+    border-radius: 999px;
+    padding: 6px 5px;
+    touch-action: none;
+  }
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item {
+    border-radius: 999px;
+    color: var(--wx-mob-sub);
+  }
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item.active,
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item.duo-slide-preview {
+    background: var(--lg-item-bg);
+    color: var(--select-text);
+    font-weight: 600;
+    box-shadow: none;
+  }
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav {
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+  border-radius: 999px;
+  padding: 6px 5px;
+  touch-action: none;
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item {
+  border-radius: 999px;
+  color: var(--wx-mob-sub);
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item.active,
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item.duo-slide-preview {
+  background: var(--lg-item-bg);
+  color: var(--select-text);
+  font-weight: 600;
+  box-shadow: none;
+}
+/* 进网页会话时 rail 带底色跟随会话深色，消除右侧白边（横向/外屏/内屏竖向） */
+.wx-mobile.duo-session-open {
+  background-image:
+    linear-gradient(to left, #141414 0, #141414 84px, transparent 84px),
+    var(--app-bg-grad);
+}
+:root[data-duo-rail="1"] .wx-mobile.duo-session-open {
+  background-image:
+    linear-gradient(to left, #141414 0, #141414 76px, transparent 76px),
+    var(--app-bg-grad);
+}

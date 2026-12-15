@@ -1667,8 +1667,9 @@ function findBestAvailableAccount(
   });
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => {
-    const ra = typeof a.quotaPercent === "number" ? Math.max(0, 100 - a.quotaPercent) : 50;
-    const rb = typeof b.quotaPercent === "number" ? Math.max(0, 100 - b.quotaPercent) : 50;
+    // quotaPercent 是剩余%：剩余越多越优先（旧代码用 100-x 反了）
+    const ra = typeof a.quotaPercent === "number" ? Math.max(0, a.quotaPercent) : 50;
+    const rb = typeof b.quotaPercent === "number" ? Math.max(0, b.quotaPercent) : 50;
     return rb - ra;
   });
   return candidates[0];
@@ -4917,7 +4918,8 @@ interface DuoStatePayload {
   nativeRailVisible: boolean;
 }
 
-let duoNativeRailVisible = false;
+let duoNativeRailVisible = false; // 原生 rail 已停用，保留变量可回滚
+void duoNativeRailVisible;
 function applyDuoState(state: DuoStatePayload | null | undefined): void {
   if (!state || typeof state !== "object") return;
   const rootEl = document.documentElement;
@@ -4949,12 +4951,9 @@ function applyDuoState(state: DuoStatePayload | null | undefined): void {
     rootEl.style.removeProperty("--duo-occ-w");
     rootEl.style.removeProperty("--duo-occ-h");
   }
-  duoNativeRailVisible = Boolean(state.nativeRailVisible);
-  if (duoNativeRailVisible) {
-    rootEl.dataset.nativeRail = "1";
-  } else {
-    delete rootEl.dataset.nativeRail;
-  }
+  // Marcus 决定侧边改 CSS 胶囊、停用原生 rail：不再据 nativeRailVisible 隐藏 CSS rail
+  duoNativeRailVisible = false;
+  delete rootEl.dataset.nativeRail;
 }
 
 // 原生真玻璃 rail 同步：tab / 是否可见 / 角标。去重后才 invoke，
@@ -4968,6 +4967,15 @@ let duoRailWarn = false;
 let duoRailUpdate = false;
 function syncDuoNativeRail(): void {
   if (snapshot?.platform !== "ios") return;
+  // 停用原生 rail（代码保留可回滚）：只发一次 visible:false 把已显示的原生 rail 收掉
+  if (duoRailSyncSignature !== "css-rail") {
+    duoRailSyncSignature = "css-rail";
+    invoke("duo_set_native_rail", {
+      tab: mobileTab, visible: false, showBack: false,
+      theme: effectiveTheme(), unread: 0, warn: false, update: false,
+    }).catch(() => { duoRailSyncSignature = ""; });
+  }
+  return;
   const signature = [
     mobileTab,
     duoRailFrontendVisible ? "1" : "0",
@@ -6252,6 +6260,10 @@ async function setModal(
   const wasOverlay = wasActive;
   const nextOverlay = isActive;
   modal = next;
+  // Duo：弹窗打开时隐藏右栏嵌入会话，避免盖住弹窗；关闭恢复
+  if (snapshot?.platform === "ios" && duoWebSessionOpen) {
+    invoke("duo_set_session_hidden", { hidden: next.kind !== "none" }).catch(() => {});
+  }
   if (wasOverlay !== nextOverlay) {
     lastSyncedDesktopOverlayActive = nextOverlay;
     try {
@@ -13431,7 +13443,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (wideMobileSplit) {
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile duo-split">
+        <div class="mobile-shell mobile-im-shell wx-mobile duo-split ${duoWebSessionOpen ? "duo-session-open" : ""}">
           <div class="mobile-im-body">${renderMobileMessagesTab(snapshot)}</div>
           <div class="duo-split-stage">${renderMobileWideStage(snapshot, provider)}</div>
           <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
@@ -13463,6 +13475,21 @@ function render(): void {
             <div class="lg-blob lg-blob-3"></div>
           </div>
           ${renderGroupRightStage(snapshot)}
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("消息")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-label">${tHtml("联系人")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+          </nav>
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -13476,7 +13503,7 @@ function render(): void {
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile">
+        <div class="mobile-shell mobile-im-shell wx-mobile ${duoWebSessionOpen ? "duo-session-open" : ""}">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
             <div class="lg-blob lg-blob-2"></div>
@@ -13531,6 +13558,8 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  attachDuoRailSlide();
+  attachMobileRowTap();
   syncDuoNativeRail();
   // tab / 姿态切换约 200ms 淡入位移（CSS 负责 reduced-motion 关闭）
   {
@@ -14092,6 +14121,98 @@ function bindGroupMessageRegionEvents(
         }
       }
     });
+  });
+}
+
+// Duo CSS rail 划选：按住上下滑高亮跟随、松手落点切换；点按走原 click。
+// 只改 class 不重渲染，避免卡顿；滑动态抑制随后的合成 click 防双触发。
+let duoRailSuppressClickUntil = 0;
+function attachDuoRailSlide(): void {
+  const nav = document.querySelector<HTMLElement>(".wx-mobile .mobile-bottom-nav");
+  if (!nav) return;
+  const duoMode =
+    document.documentElement.dataset.duoRail === "1" || window.innerWidth >= 560;
+  if (!duoMode) return;
+  nav.addEventListener("click", (ev) => {
+    if (Date.now() < duoRailSuppressClickUntil) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  nav.addEventListener("pointerdown", (ev) => {
+    const items = Array.from(nav.querySelectorAll<HTMLElement>(".mobile-nav-item"));
+    if (items.length === 0) return;
+    const startY = ev.clientY;
+    let sliding = false;
+    let current: HTMLElement | null = null;
+    const pick = (y: number): HTMLElement | null => {
+      for (const it of items) {
+        const r = it.getBoundingClientRect();
+        if (y >= r.top && y <= r.bottom) return it;
+      }
+      return y < items[0].getBoundingClientRect().top ? items[0] : items[items.length - 1];
+    };
+    const onMove = (mv: PointerEvent) => {
+      if (!sliding && Math.abs(mv.clientY - startY) < 6) return;
+      sliding = true;
+      const target = pick(mv.clientY);
+      if (target !== current) {
+        current?.classList.remove("duo-slide-preview");
+        current = target;
+        current?.classList.add("duo-slide-preview");
+        try { navigator.vibrate?.(5); } catch {}
+      }
+    };
+    const onUp = (up: PointerEvent) => {
+      nav.removeEventListener("pointermove", onMove);
+      nav.removeEventListener("pointerup", onUp);
+      nav.removeEventListener("pointercancel", onUp);
+      const target = sliding ? pick(up.clientY) : null;
+      items.forEach((it) => it.classList.remove("duo-slide-preview"));
+      if (sliding && target) {
+        duoRailSuppressClickUntil = Date.now() + 400;
+        target.click();
+      }
+    };
+    nav.addEventListener("pointermove", onMove);
+    nav.addEventListener("pointerup", onUp);
+    nav.addEventListener("pointercancel", onUp);
+  });
+}
+
+// 列表卡片单点可靠进入：全量重渲染会换掉 DOM 节点，touch 与 click 之间
+// 节点被换则 click 丢失（需连点）。pointerup 时小位移短按直接触发行 click，
+// 并抑制随后合成的 click 防双开。长按拖拽（>500ms）与滑动不触发。
+let duoRowTapSuppressUntil = 0;
+function attachMobileRowTap(): void {
+  if (!isMobilePlatform(snapshot?.platform)) return;
+  document.querySelectorAll<HTMLElement>(".wx-mob-chat-row").forEach((row) => {
+    row.addEventListener("click", (ev) => {
+      if (Date.now() < duoRowTapSuppressUntil && !(ev as PointerEvent).isTrusted) {
+        // 程序化 click 放行，合成 click 抑制
+      }
+    }, true);
+    let downX = 0, downY = 0, downT = 0;
+    row.addEventListener("pointerdown", (ev) => {
+      downX = ev.clientX; downY = ev.clientY; downT = Date.now();
+    }, { passive: true });
+    row.addEventListener("pointerup", (ev) => {
+      const dt = Date.now() - downT;
+      if (dt > 500 || Math.hypot(ev.clientX - downX, ev.clientY - downY) > 10) return;
+      if ((ev.target as HTMLElement | null)?.closest(".mob-drag-handle, [data-desktop-pin-id], button, a, input")) return;
+      if (Date.now() < suppressMobileRowClickUntilMs) return;
+      duoRowTapSuppressUntil = Date.now() + 400;
+      row.click();
+    }, { passive: true });
+  });
+  // 抑制 pointerup 后浏览器合成的真实 click（防双开）
+  document.querySelectorAll<HTMLElement>(".wx-mob-chat-row").forEach((row) => {
+    row.addEventListener("click", (ev) => {
+      if (ev.isTrusted && Date.now() < duoRowTapSuppressUntil) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+    }, true);
   });
 }
 
