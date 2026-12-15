@@ -1898,6 +1898,7 @@ applyTheme();
 
 const APPEARANCE_STORAGE_KEY = "maam_appearance_v1";
 const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
+  { label: "深蓝灰", color: "#334155" },
   { label: "紫罗兰", color: "#6d28d9" },
   { label: "科技蓝", color: "#2563eb" },
   { label: "青碧", color: "#0891b2" },
@@ -1908,7 +1909,7 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
 ];
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  accent: "#2563eb",
+  accent: "#334155",
   density: "comfortable",
   glassBlurPx: 28,
   reduceMotion: false,
@@ -2022,6 +2023,7 @@ let mobileGroupListOpen = false;
 type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
+let mobileMessagesSearchOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
@@ -3816,7 +3818,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       activityMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
-          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}" ${resolveAccountAvatarUrl(acc) ? "" : `style="${avatarGradientStyle(`${acc.providerId}:${acc.uuid}`)}"`}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -3882,7 +3884,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       activityMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-desktop-ext-id="${escapeHtml(ext.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
-          <div class="wx-chat-avatar wx-ext-avatar">
+          <div class="wx-chat-avatar wx-ext-avatar" style="${avatarGradientStyle(`ext:${ext.id}`)}">
             <span>${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
             ${active ? `<span class="wx-online-pip"></span>` : ""}
             ${renderUnreadBadgeHtml(unread)}
@@ -5336,6 +5338,27 @@ function computeAvatarText(acc: AccountRecord): string {
   const clean = acc.alias.trim();
   const first = Array.from(clean)[0];
   return first ? first.toUpperCase() : "#";
+}
+
+// 无真实头像时的首字母渐变圆：色相可区分但克制（低饱和），按账号稳定取色
+const AVATAR_GRADIENTS: Array<[string, string]> = [
+  ["#64748b", "#475569"],
+  ["#5b7fa6", "#3f5f85"],
+  ["#4f8a8b", "#38686a"],
+  ["#7d8c6f", "#5c6b52"],
+  ["#8a7396", "#6b5578"],
+  ["#a97c68", "#86604f"],
+  ["#a08c5b", "#7d6c44"],
+  ["#6f7f9e", "#4f5f7d"],
+];
+
+function avatarGradientStyle(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  const [a, b] = AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length];
+  return `background:linear-gradient(135deg,${a},${b})`;
 }
 
 function splitQuotaValue(raw: string): { main: string; note: string | null } {
@@ -9646,6 +9669,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
   return `
     <div id="mobile-quick-backdrop" class="mobile-quick-backdrop"></div>
     <div class="mobile-quick-menu" role="menu">
+      <button class="mobile-quick-item" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("排序：最近优先") : tHtml("排序：固定顺序")}</span></button>
       <button class="mobile-quick-item" data-quick-action="create-group" type="button">${ICON_GROUP}<span>${tHtml("发起群聊")}</span></button>
       ${enabledProviders
         .map((p) => {
@@ -9809,7 +9833,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       activityMs,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}">
-          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}" ${resolveAccountAvatarUrl(acc) ? "" : `style="${avatarGradientStyle(`${acc.providerId}:${acc.uuid}`)}"`}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -9878,7 +9902,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       activityMs,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${pinned ? "pinned" : ""}" data-mobile-ext-chat-id="${escapeHtml(ext.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}">
-          <div class="wx-chat-avatar wx-ext-avatar">
+          <div class="wx-chat-avatar wx-ext-avatar" style="${avatarGradientStyle(`ext:${ext.id}`)}">
             <span>${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
             ${renderUnreadBadgeHtml(unread)}
           </div>
@@ -9968,16 +9992,17 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">${tHtml("叠号")}</div>
       <div class="mobile-im-header-actions">
-        <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+        <button id="mobile-messages-search-toggle-btn" class="ghost-icon-btn mobile-hdr-round-btn ${mobileMessagesSearchOpen || mobileMessagesQuery ? "active" : ""}" type="button" title="${tHtml("搜索对话、账号或群聊")}" aria-label="${tHtml("搜索")}" aria-expanded="${mobileMessagesSearchOpen || mobileMessagesQuery ? "true" : "false"}">${ICON_SEARCH}</button>
+        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn mobile-hdr-round-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}" aria-haspopup="menu" aria-expanded="${mobileQuickMenuOpen ? "true" : "false"}">${ICON_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
     </div>
+    ${mobileMessagesSearchOpen || mobileMessagesQuery ? `
     <div class="mobile-search-bar wx-mob-search-bar">
       <span class="mobile-search-icon">${ICON_SEARCH}</span>
       <input id="mobile-messages-search" class="mobile-search-input" type="search" placeholder="${tHtml("搜索对话、账号或群聊")}" value="${escapeHtml(mobileMessagesQuery)}" />
       ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="mini-link-btn" type="button">${tHtml("清空")}</button>` : ""}
-    </div>
+    </div>` : ""}
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
     <div class="mobile-im-scroll">${bodyHtml}</div>
@@ -14065,6 +14090,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector("#mobile-messages-search-toggle-btn")?.addEventListener("click", () => {
+    mobileMessagesSearchOpen = !mobileMessagesSearchOpen;
+    if (!mobileMessagesSearchOpen) {
+      mobileMessagesQuery = "";
+    }
+    rerenderPreservingScroll();
+    if (mobileMessagesSearchOpen) {
+      document.querySelector<HTMLInputElement>("#mobile-messages-search")?.focus();
+    }
+  });
+
   const mobileMsgSearchInput = document.querySelector<HTMLInputElement>("#mobile-messages-search");
   mobileMsgSearchInput?.addEventListener("input", () => {
     mobileMessagesQuery = mobileMsgSearchInput.value;
@@ -14396,6 +14432,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-chat-sort-toggle]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
+      mobileQuickMenuOpen = false;
       const next: DesktopChatSortMode = desktopChatSortMode === "recent" ? "manual" : "recent";
       desktopChatSortMode = next;
       saveDesktopChatSortMode(next);

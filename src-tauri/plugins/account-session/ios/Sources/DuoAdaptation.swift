@@ -586,8 +586,9 @@ final class DuoNativeRail {
       config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2)
       config.baseForegroundColor = selected ? .white : .secondaryLabel
       if selected {
+        // 选中色全 App 统一深蓝灰（与网页 --select #334155 同色），绿色只留在线点
         config.background.backgroundColor = UIColor(
-          red: 7.0 / 255.0, green: 193.0 / 255.0, blue: 96.0 / 255.0, alpha: 1.0
+          red: 51.0 / 255.0, green: 65.0 / 255.0, blue: 85.0 / 255.0, alpha: 1.0
         )
         config.background.cornerRadius = 16
       } else {

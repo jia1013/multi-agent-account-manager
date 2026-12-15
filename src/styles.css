@@ -14413,3 +14413,224 @@ body.wx-col-resizing * {
   right: auto;
   width: calc(var(--duo-fold-x, 50vw) - 40px);
 }
+
+/* ===== Duo 审美清单 A：配色统一 + 卡片瘦身 + 顶部收拾 =====
+   选中色全 App 只留深蓝灰 --select；绿色只保留在线状态点。
+   底色粉紫渐变换中性浅灰带极淡蓝。覆盖块置于文件末尾，可单独回滚。 */
+:root {
+  --select: #334155;
+  --select-text: #334155;
+  --select-soft: rgba(51, 65, 85, 0.1);
+  --app-bg-grad: linear-gradient(160deg, #f3f5f8 0%, #edf1f6 100%);
+}
+:root[data-theme="dark"] {
+  --select: #54687f;
+  --select-text: #b9c9dc;
+  --select-soft: rgba(148, 163, 184, 0.18);
+  --app-bg-grad: linear-gradient(160deg, #0a0e14 0%, #0f151f 100%);
+}
+
+/* 底色：桌面 / 移动 / 单聊全屏 / iOS 根底 */
+.desktop-shell.wx-desktop,
+:root[data-theme="dark"] .desktop-shell.wx-desktop,
+.wx-mobile,
+:root[data-theme="dark"] .wx-mobile,
+.wx-mobile .direct-fullscreen-overlay,
+.wx-mobile .direct-fullscreen-overlay .cue-direct-modal,
+:root[data-theme="dark"] .wx-mobile .direct-fullscreen-overlay,
+:root[data-theme="dark"] .wx-mobile .direct-fullscreen-overlay .cue-direct-modal {
+  background: var(--app-bg-grad);
+}
+:root[data-platform="ios"],
+:root[data-platform="ios"] body,
+:root[data-platform="ios"] #app {
+  background: #eef1f5;
+}
+:root[data-platform="ios"][data-theme="dark"],
+:root[data-platform="ios"][data-theme="dark"] body,
+:root[data-platform="ios"][data-theme="dark"] #app {
+  background: #0a0e14;
+}
+/* 彩色光斑收敛为极淡蓝灰 */
+.lg-blob { opacity: 0.16; }
+:root[data-theme="dark"] .lg-blob { opacity: 0.2; }
+.lg-blob-1 { background: radial-gradient(circle, color-mix(in srgb, var(--select) 55%, #aebfd2) 0%, transparent 70%); }
+.lg-blob-2 { background: radial-gradient(circle, #a8b6c6 0%, transparent 70%); }
+.lg-blob-3 { background: radial-gradient(circle, #93a9bf 0%, transparent 70%); }
+
+/* 选中色统一深蓝灰：变量层 */
+.wx-mobile {
+  --wx-mob-accent: var(--select);
+  --wx-accent: var(--select);
+  --wx-mob-active: var(--select-soft);
+  --wx-list-active: var(--select-soft);
+  --wx-mob-bubble-user: linear-gradient(135deg, #3d5069, #334155);
+}
+:root[data-theme="dark"] .wx-mobile {
+  --wx-mob-accent: var(--select);
+  --wx-accent: var(--select);
+  --wx-mob-active: var(--select-soft);
+  --wx-mob-bubble-user: linear-gradient(135deg, #4a5f78, #3a4c63);
+}
+.desktop-shell.wx-desktop,
+:root[data-theme="dark"] .desktop-shell.wx-desktop {
+  --wx-rail-active: var(--select);
+  --wx-accent: var(--select);
+  --wx-accent-hover: var(--select);
+  --wx-list-active: var(--select-soft);
+  --wx-bubble-user: linear-gradient(135deg, #3d5069, #334155);
+  --wx-bubble-user-text: #ffffff;
+}
+/* 选中色统一：具体选择器（筛选 / 底栏 / 卡片 / 置顶 / 排序） */
+.wx-mobile .mobile-nav-item.active { color: var(--select-text); }
+.wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active,
+.wx-chat-filter-bar.is-mobile[data-lg-lens-axis] > .wx-chat-filter-pill.active,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  color: var(--select-text);
+}
+.wx-mobile .wx-mob-chat-row.active {
+  background: var(--select-soft);
+  border-color: color-mix(in srgb, var(--select) 32%, var(--glass-border));
+}
+.wx-chat-row.pinned { background: rgba(51, 65, 85, 0.05); }
+.wx-pin-btn.pinned,
+.wx-mobile .wx-mob-chat-row .wx-pin-btn.pinned {
+  color: var(--select-text);
+  background: var(--select-soft);
+}
+.mobile-sort-btn.active,
+.wx-sort-toggle-btn.active {
+  color: var(--select-text);
+  background: var(--select-soft);
+}
+.rail-btn.active { color: var(--select-text); }
+.rail-btn.active::before { background: var(--select); }
+.rail-btn.active .rail-logo-box {
+  border-color: color-mix(in srgb, var(--select) 35%, transparent);
+  box-shadow: 0 3px 9px rgba(51, 65, 85, 0.16);
+}
+.wx-desktop .wx-rail-btn.active {
+  color: var(--select-text);
+  background: var(--select-soft);
+}
+/* 额度条常态深蓝灰（橙/红阈值见 B 批）；绿色只留在线点 */
+.wx-quota-bar > i,
+.wx-mini-quota > i { background: var(--select); }
+.wx-quota-strip.extra .wx-quota-text { color: var(--select-text); }
+.wx-quota-bar.extra > i { background: var(--select); }
+
+/* 标签降级：小字灰字，不再彩色底 */
+.wx-brand-tag,
+.wx-brand-tag.group,
+.wx-brand-tag.ext,
+.wx-brand-tag.proto,
+.wx-brand-tag.web,
+:root[data-theme="dark"] .desktop-shell.wx-desktop .wx-brand-tag.web,
+:root[data-theme="dark"] .wx-mobile .wx-brand-tag.web {
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(100, 116, 139, 0.1);
+  color: var(--wx-text-sub, var(--text-sub));
+  font-weight: 500;
+}
+.wx-mobile .wx-mob-chat-row .wx-pin-btn {
+  font-size: 9.5px;
+  padding: 1px 4px;
+  color: var(--wx-mob-muted);
+}
+.wx-mobile .wx-mob-chat-row .wx-pin-btn.pinned { color: var(--select-text); }
+.wx-stage-mode-pill.webview {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--wx-text-sub, var(--text-sub));
+}
+
+/* 头像圆形：真实头像 / 首字母渐变圆 / 群格 / 角标 */
+.wx-chat-avatar,
+.wx-contact-avatar { border-radius: 50%; background: linear-gradient(135deg, #64748b, #475569); }
+.wx-avatar-img { border-radius: 50%; }
+.wx-micro-badge { border-radius: 50%; }
+.wx-group-avatar-wrap { border-radius: 50%; }
+.wx-group-grid { border-radius: 50%; }
+.wx-group-grid-empty { background: linear-gradient(135deg, #64748b, #475569); border-radius: 50%; }
+.wx-gg-cell { background: #64748b; }
+.wx-gg-cell.cue { background: #5b7fa6; }
+.wx-gg-cell.hark { background: #6f7f9e; }
+.wx-gg-cell.muse { background: #4f8a8b; }
+.wx-gg-cell.ext { background: #8a7396; }
+.wx-ext-avatar { background: linear-gradient(135deg, #6f7f9e, #4f5f7d); }
+.wx-group-avatar { background: linear-gradient(135deg, #64748b, #475569); }
+
+/* 卡片瘦身：移动列表卡高约七成、圆角收小、间距收紧 */
+.wx-mobile .wx-mob-chat-list { padding: 0 10px; gap: 6px; }
+.wx-mobile .wx-mob-chat-row {
+  padding: 7px 10px;
+  border-radius: 13px;
+  gap: 9px;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-avatar {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 50%;
+  font-size: 13px;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-body { gap: 2px; }
+.wx-mobile .wx-mob-chat-row .wx-chat-name { font-size: 14.5px; }
+.wx-mobile .wx-mob-chat-row .wx-chat-preview { font-size: 12px; }
+.wx-mobile .wx-mob-chat-row .wx-chat-time { font-size: 10.5px; }
+/* 桌面行轻收 */
+.wx-chat-row { padding: 8px 10px; gap: 9px; }
+.wx-chat-avatar { width: 36px; height: 36px; flex: 0 0 36px; }
+
+/* 六点拖拽柄平时隐藏，长按（:active/拖拽中）/hover/聚焦才出；触摸区保留 */
+.mob-drag-handle {
+  width: 22px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.wx-mob-chat-row:active .mob-drag-handle,
+.account-row:active .mob-drag-handle,
+.wx-mob-chat-row.mob-dragging .mob-drag-handle,
+.account-row.mob-dragging .mob-drag-handle,
+.mob-drag-active .mob-drag-handle,
+.mob-drag-handle:focus-visible { opacity: 0.85; }
+@media (hover: hover) {
+  .wx-mob-chat-row:hover .mob-drag-handle,
+  .account-row:hover .mob-drag-handle { opacity: 0.7; }
+}
+
+/* 顶部收拾：标题缩小、玻璃圆钮、搜索弱化 */
+.wx-mobile .wx-mob-header { height: 42px; }
+.wx-mobile .wx-mob-header .mobile-im-title {
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.wx-mobile .mobile-hdr-round-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  color: var(--wx-mob-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-hdr-round-btn {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.wx-mobile .mobile-hdr-round-btn.active {
+  color: var(--select-text);
+  background: var(--select-soft);
+}
+.wx-mobile .mobile-hdr-round-btn svg { width: 16px; height: 16px; }
+.wx-mobile .wx-mob-search-bar {
+  margin: 0 10px 6px;
+  height: 32px;
+  border-radius: 12px;
+}
