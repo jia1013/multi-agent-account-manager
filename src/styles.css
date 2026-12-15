@@ -15408,3 +15408,12 @@ body.wx-col-resizing * {
     padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* 横屏双栏与内屏竖向群聊舞台铺满到右边缘，rail 悬浮其上
+   （shell 的 84px 右内边距只给列表页让 rail，会话页不再让） */
+@media (min-width: 860px) {
+  .wx-mobile.duo-split { padding-right: 0; }
+}
+@media (min-width: 560px) {
+  .wx-mobile:has(> .group-chat-stage) { padding-right: 0; }
+}
