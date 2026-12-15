@@ -4926,6 +4926,8 @@ interface DuoStatePayload {
 
 let duoNativeRailVisible = false; // 原生悬浮胶囊是否真实显示（原生上报）
 void duoNativeRailVisible;
+let lastDuoFormBucket = "";
+let duoFormRerenderTimer: number | null = null;
 function applyDuoState(state: DuoStatePayload | null | undefined): void {
   if (!state || typeof state !== "object") return;
   const rootEl = document.documentElement;
@@ -4960,6 +4962,25 @@ function applyDuoState(state: DuoStatePayload | null | undefined): void {
   // 原生悬浮胶囊只在网页会话打开时显示（盖在会话之上，CSS rail
   // 被原生子 VC 挡住够不着）；它真实显示时隐藏 CSS rail 防双 rail，
   // 不可用/未显示时 CSS rail 保留作回退（会话框让出 rail 带）。
+  // 折叠/展开姿态切换：窗口尺寸档或铰链状态一变就补探针+重渲染，
+  // 不等第二次折叠才落到正确形态（防第一次跳外屏、rail 半截错位）
+  const formBucket =
+    state.windowWidth > 0
+      ? `${state.windowWidth < 560 ? "outer" : state.windowWidth < DUO_WIDE_BREAKPOINT_PX ? "inner-portrait" : "inner-wide"}:${state.hingeStatus}`
+      : "";
+  if (formBucket && lastDuoFormBucket && formBucket !== lastDuoFormBucket) {
+    delete duoLensPrev.rail;
+    delete duoLensPrev.filter;
+    if (duoFormRerenderTimer !== null) window.clearTimeout(duoFormRerenderTimer);
+    duoFormRerenderTimer = window.setTimeout(() => {
+      duoFormRerenderTimer = null;
+      syncDuoRailMode(snapshot?.platform);
+      if (snapshot && isMobilePlatform(snapshot.platform)) {
+        rerenderPreservingScroll();
+      }
+    }, 60);
+  }
+  if (formBucket) lastDuoFormBucket = formBucket;
   duoNativeRailVisible = Boolean(state.nativeRailVisible);
   if (duoNativeRailVisible) {
     rootEl.dataset.nativeRail = "1";

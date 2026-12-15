@@ -1759,6 +1759,204 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return p;
       };
     }
+    // Muse 额度主动拉取（移植桌面 LOGIN_CAPTURE_INIT_JS）：移动端旧 hook
+    // 只被动 inspect 页面自己发的 fetch，Hark 页面会调 billing 故有数，
+    // Muse 聊天页不调订阅接口，Rocky/three 永远暂无数据。现主动扫描
+    // Turbopack chunk 找 fetchSubscriptionAction 并调用，90s 节流。
+    const scanTpChunk = (chunk) => {
+      if (!Array.isArray(chunk)) return;
+      for (let i = 0; i < chunk.length; i++) {
+        const item = chunk[i];
+        if (Array.isArray(item)) {
+          scanTpChunk(item);
+          continue;
+        }
+        if (typeof item === 'function') {
+          let src = '';
+          try { src = Function.prototype.toString.call(item); } catch (_) { continue; }
+          if (src.includes('fetchSubscriptionAction')) {
+            const mAct = src.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
+            if (mAct) window.__maamSubActionId = mAct[1];
+            if (i > 0 && typeof chunk[i - 1] === 'number') {
+              window.__maamSubModId = chunk[i - 1];
+            }
+          }
+          if (src.includes('preloadHatchSettingsData')) {
+            const mPre = src.match(/\.A\((\d+)\)\.then\(\(\{preloadHatchSettingsData\b/);
+            if (mPre) window.__maamPreloadModId = parseInt(mPre[1], 10);
+          }
+          if (src.includes('createServerReference')) {
+            const reProf = /createServerReference\)\("([0-9a-f]{32,64})"[^)]*"((?:fetch|get)(?:User|Account|Profile|Viewer|Settings|Email|Identity|Me|CurrentUser|HatchUser|HatchProfile|HatchSettings|HatchEmail)[A-Za-z0-9_]*Action)"\)/g;
+            let mp;
+            while ((mp = reProf.exec(src)) !== null) {
+              if (!Array.isArray(window.__maamProfileActions)) window.__maamProfileActions = [];
+              if (!window.__maamProfileActions.includes(mp[1]) && window.__maamProfileActions.length < 5) {
+                window.__maamProfileActions.push(mp[1]);
+              }
+            }
+          }
+        }
+      }
+    };
+
+    if ((location.hostname || '').endsWith('muse.ai')) {
+      try {
+        const tpArr = Array.isArray(globalThis.TURBOPACK) ? globalThis.TURBOPACK : [];
+        tpArr.forEach(scanTpChunk);
+        const origArrPush = Array.prototype.push;
+        tpArr.push = function(...items) {
+          items.forEach(scanTpChunk);
+          return origArrPush.apply(this, items);
+        };
+        let tpRuntime = (!Array.isArray(globalThis.TURBOPACK) && globalThis.TURBOPACK) ? globalThis.TURBOPACK : null;
+        if (tpRuntime && typeof tpRuntime.push === 'function') {
+          const origObjPush = tpRuntime.push.bind(tpRuntime);
+          tpRuntime.push = function(...items) {
+            items.forEach(scanTpChunk);
+            return origObjPush(...items);
+          };
+        } else {
+          Object.defineProperty(globalThis, 'TURBOPACK', {
+            configurable: true,
+            enumerable: true,
+            get() {
+              return tpRuntime || tpArr;
+            },
+            set(val) {
+              if (val && typeof val === 'object' && !Array.isArray(val) && typeof val.push === 'function') {
+                const origPush = val.push.bind(val);
+                val.push = function(...items) {
+                  items.forEach(scanTpChunk);
+                  return origPush(...items);
+                };
+                tpRuntime = val;
+              } else {
+                tpRuntime = val;
+              }
+            }
+          });
+        }
+      } catch (_) {}
+    }
+    window.__maamRefreshBackendQuota = async (force) => {
+      if (window.__maamQuotaInflight) return;
+      const now = Date.now();
+      if (!force && window.__maamQuotaFetchedAt && now - window.__maamQuotaFetchedAt < 90000) return;
+      const curHost = (location.hostname || '').toLowerCase();
+      if (curHost === 'app.hark.com' || curHost.endsWith('.hark.com')) {
+        window.__maamQuotaInflight = true;
+        try {
+          const fetchFn = typeof origFetch === 'function' ? origFetch : window.fetch;
+          const res = await fetchFn.call(window, '/api/billing/summary', {
+            credentials: 'include',
+            headers: { Accept: 'application/json' }
+          });
+          if (res && res.status === 401) {
+            markAuthInvalid('hark_401');
+          } else if (res && res.ok) {
+            markAuthOk();
+            const data = await res.json();
+            const mapped = mapHarkSub(data);
+            if (mapped) {
+              window.__maamQuotaFetchedAt = Date.now();
+              saveDetail(mapped);
+            }
+          }
+          if (!window.__maamApiEmail && authCheck.status !== 'invalid') {
+            try {
+              const profRes = await fetchFn.call(window, '/api/profile', {
+                credentials: 'include',
+                headers: { Accept: 'application/json' }
+              });
+              if (profRes && profRes.status === 401) {
+                markAuthInvalid('hark_401');
+              } else if (profRes && profRes.ok) {
+                markAuthOk();
+                const prof = await profRes.json();
+                if (prof && typeof prof.email === 'string' && prof.email.includes('@')) {
+                  window.__maamApiEmail = prof.email.trim().toLowerCase();
+                }
+              }
+            } catch (_) {}
+          }
+        } catch (_) {
+        } finally {
+          window.__maamQuotaInflight = false;
+        }
+        return;
+      }
+      const tpGlobal = globalThis.TURBOPACK;
+      if (!tpGlobal || Array.isArray(tpGlobal) || typeof tpGlobal.push !== 'function') return;
+      window.__maamQuotaInflight = true;
+      try {
+        if (!window.__maamTp) {
+          tpGlobal.push(['__maam_init__', 999999991, (ctx) => { window.__maamTp = ctx; }]);
+          tpGlobal.push(['__maam_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
+        }
+        const tp = window.__maamTp;
+        if (!tp) return;
+        if (!window.__maamSubModId && !window.__maamPreloadModId && !window.__maamScriptsScanned) {
+          window.__maamScriptsScanned = true;
+          const scripts = Array.from(document.querySelectorAll('script[src*="/_next/static/"]'));
+          for (const sc of scripts) {
+            if (!sc.src) continue;
+            try {
+              const txt = await origFetch.call(window, sc.src, { cache: 'force-cache' }).then((r) => r.text());
+              const mPre = txt.match(/\.A\((\d+)\)\.then\(\(\{preloadHatchSettingsData\b/);
+              if (mPre) window.__maamPreloadModId = parseInt(mPre[1], 10);
+              const mAct = txt.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
+              if (mAct) window.__maamSubActionId = mAct[1];
+              if (window.__maamPreloadModId && window.__maamSubActionId) break;
+            } catch (_) {}
+          }
+        }
+        if (!window.__maamSubModId && window.__maamPreloadModId && typeof tp.A === 'function') {
+          await tp.A(window.__maamPreloadModId).catch(() => {});
+        }
+        if (window.__maamSubModId && typeof tp.i === 'function') {
+          const mod = tp.i(window.__maamSubModId);
+          const fn = mod && (mod.f || mod.default || Object.values(mod).find((x) => typeof x === 'function'));
+          if (typeof fn === 'function') {
+            const res = await fn({ includeAgreement: true });
+            inspectNode(res, 0, true);
+            const mapped = mapSub(res);
+            if (mapped) {
+              markAuthOk();
+              window.__maamQuotaFetchedAt = Date.now();
+              saveDetail(mapped);
+              return;
+            }
+          }
+        }
+        let callServerFn = null;
+        if (tp.c && typeof tp.c.values === 'function') {
+          for (const m of tp.c.values()) {
+            if (m && m.exports && typeof m.exports.callServer === 'function') {
+              callServerFn = m.exports.callServer;
+              break;
+            }
+          }
+        }
+        const aid = window.__maamSubActionId || '40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63';
+        if (callServerFn && aid) {
+          const res = await callServerFn(aid, [{ includeAgreement: true }]);
+          inspectNode(res, 0, true);
+          const mapped = mapSub(res);
+          if (mapped) {
+            markAuthOk();
+            window.__maamQuotaFetchedAt = Date.now();
+            saveDetail(mapped);
+          }
+        }
+      } catch (err) {
+        const msg = String(err && (err.message || err));
+        if (/401|403|unauthenticated|unauthorized|authentication required|checkpoint/i.test(msg)) {
+          markAuthInvalid('muse_sub_auth');
+        }
+      } finally {
+        window.__maamQuotaInflight = false;
+      }
+    };
     window.__maamVerifySession = async (force) => {
       if (authCheck.inflight || typeof origFetch !== 'function') return;
       const now = Date.now();
@@ -1922,6 +2120,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     if (!hasComposer && (!window.__maamAuthCheck || window.__maamAuthCheck.status !== 'ok')) {
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+    }
+    if (typeof window.__maamRefreshBackendQuota === 'function') {
+      window.__maamRefreshBackendQuota(false);
     }
     let detail = window.__maamQuotaDetail || null;
     if (!detail) {
