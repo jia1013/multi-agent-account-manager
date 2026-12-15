@@ -1,4 +1,3 @@
-# Trigger build 2026-12-15
 version: 2.1
 
 jobs:
@@ -52,4 +51,8 @@ jobs:
 workflows:
   ios-build:
     jobs:
-      - build-ios
+      - hold-for-approval:
+          type: approval
+      - build-ios:
+          requires:
+            - hold-for-approval
