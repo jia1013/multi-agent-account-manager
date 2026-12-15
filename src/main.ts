@@ -1397,7 +1397,10 @@ let directSearchQuery = "";
 // Muse 原生单聊打开时对账服务端主聊天历史：前端 20 秒节流防渲染风暴，
 // 后端同样节流并静默失败；合并有变化时靠快照推送刷新，不阻塞打开聊天。
 const museHistorySyncAt = new Map<string, number>();
+// 2026-12-16 回退网页默认后历史同步休眠：代码保留、不触发。
+const MUSE_HISTORY_SYNC_ENABLED = false;
 function maybeSyncMuseDirectHistory(uuid: string): void {
+  if (!MUSE_HISTORY_SYNC_ENABLED) return;
   const now = Date.now();
   if (now - (museHistorySyncAt.get(uuid) ?? 0) < 20_000) return;
   museHistorySyncAt.set(uuid, now);
@@ -10730,12 +10733,9 @@ function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (acc.providerId === "cue" || acc.providerId === "xiaodou") return true;
   if (acc.providerId === "dot") return Boolean(acc.lightweightChat) || isMobilePlatform(snapshot?.platform);
   if (acc.authState !== "authenticated") return false;
-  // Duo 决策：iOS 上 Muse/Hark 聊天默认走原生协议单聊（自绘界面
-  // 三形态铺满），网页会话只作登录/兜底入口（单聊顶栏「网页」切换）。
-  return (
-    (acc.providerId === "hark" || acc.providerId === "muse") &&
-    (Boolean(acc.lightweightChat) || snapshot?.platform === "ios")
-  );
+  // Duo 决策（2026-12-16 回退）：Muse/Hark 点开默认回网页会话，
+  // 原生协议单聊保留为手动入口（lightweight 开关/顶栏切换），不删。
+  return (acc.providerId === "hark" || acc.providerId === "muse") && Boolean(acc.lightweightChat);
 }
 
 type DirectShellConfig = {
@@ -19088,19 +19088,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
     const switchBackToWebView = async () => {
-      if (
-        snapshot?.platform === "ios" &&
-        (activeDirectPid === "muse" || activeDirectPid === "hark")
-      ) {
-        // iOS 默认原生协议，网页只是本次会话兜底入口：直接打开
-        // 网页会话，不动 lightweight 标志，下次点开仍回原生。
-        if (modal.kind === "cue-auth") {
-          await setModal({ kind: "none" });
-        }
-        duoWebSessionOpen = true;
-        render();
-        return;
-      }
       if (modal.kind === "cue-auth") {
         await setModal({ kind: "none" });
       }
