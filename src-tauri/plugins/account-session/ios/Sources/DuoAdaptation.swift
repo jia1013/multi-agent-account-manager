@@ -636,9 +636,6 @@ final class DuoNativeRail {
         systemName: "chevron.backward",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold, scale: .medium)
       )
-      backConfig.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
-        pointSize: 14, weight: .semibold, scale: .medium
-      )
       backConfig.title = AccountSessionLanguage.text("返回", "Back")
       backConfig.imagePlacement = .top
       backConfig.imagePadding = 3
