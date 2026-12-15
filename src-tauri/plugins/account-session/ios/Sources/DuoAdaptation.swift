@@ -312,6 +312,10 @@ final class DuoMonitorImpl {
 // （内屏展开宽度 >=560，或外屏/横向右安全区 >0）且前端说可见时显示；
 // 其余情况一律不显示，前端 CSS rail 接管，绝不双 rail / 无导航。
 // 普通 iPhone 右安全区为 0 且宽度 <560，保持底部栏。
+// 前端语义（第四轮）：visible 只在网页会话打开且无弹窗时为 true——
+// 会话铺满右边缘后 CSS rail 被原生会话 VC 盖住，靠这颗悬浮胶囊
+// 导航；列表页用 CSS rail。视觉与 CSS 胶囊同款：透亮玻璃 + 浅色
+// 透镜 pill，会话上自动深色变体透出底下内容。
 final class DuoNativeRail {
   static let shared = DuoNativeRail()
 
@@ -331,6 +335,9 @@ final class DuoNativeRail {
   private var themeDark: Bool = false
   private var backButton: UIButton?
   private var stackView: UIStackView?
+  private var lensView: UIView?
+  private var isPanning = false
+  private var lastPanEndedAt: Date = .distantPast
   private let selectionFeedback = UISelectionFeedbackGenerator()
   private var unreadCount: Int = 0
   private var hasAuthWarning: Bool = false
@@ -365,6 +372,12 @@ final class DuoNativeRail {
     return false
   }
 
+  /// 会话框是否可铺满右边缘：原生胶囊能悬浮其上才铺满，
+  /// 否则会话框让出 rail 带，CSS rail 回退可用，不会无导航。
+  var canFloatOverSession: Bool {
+    glassAvailable && frontendVisible
+  }
+
   func attach(webview: WKWebView) {
     hostWebView = webview
     refreshLayout()
@@ -391,6 +404,7 @@ final class DuoNativeRail {
     }
     railView?.removeFromSuperview()
     buttons = [:]
+    lensView = nil
 
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
@@ -400,6 +414,17 @@ final class DuoNativeRail {
       effectView.cornerConfiguration = .capsule()
       effectView.clipsToBounds = true
       superview.addSubview(effectView)
+
+      // 透镜 pill：压在按钮之下、玻璃之上，跟手移动（仿微信/网页 .duo-lens）
+      let lens = UIView()
+      lens.isUserInteractionEnabled = false
+      lens.layer.borderWidth = 1
+      lens.layer.shadowColor = UIColor.black.cgColor
+      lens.layer.shadowOpacity = 0.18
+      lens.layer.shadowRadius = 7
+      lens.layer.shadowOffset = CGSize(width: 0, height: 3)
+      effectView.contentView.addSubview(lens)
+      lensView = lens
 
       let stack = UIStackView()
       stack.axis = .vertical
@@ -465,6 +490,8 @@ final class DuoNativeRail {
   }
 
   @objc private func tabTapped(_ sender: UIButton) {
+    // 划选松手后按钮的 touchUpInside 可能补发，吞掉防重复切换
+    guard Date().timeIntervalSince(lastPanEndedAt) > 0.35 else { return }
     guard sender.tag >= 0, sender.tag < tabOrder.count else { return }
     let tab = tabOrder[sender.tag]
     selectedTab = tab
@@ -473,14 +500,17 @@ final class DuoNativeRail {
   }
 
   @objc private func backTapped() {
+    // 划过返回钮松手不算点按返回
+    guard Date().timeIntervalSince(lastPanEndedAt) > 0.35 else { return }
     // 网页会话嵌入时先关会话，再通知前端收尾（单聊 modal / 群聊返回）
     AccountSessionCoordinator.shared.closeEmbeddedSessionFromRail()
     DuoBridge.shared.emitNativeBackSelected()
   }
 
-  /// 手指划选：按住上下滑高亮跟随，松手落点切换（系统 tab bar 手感）
+  /// 手指划选（仿微信）：跨到新项立即发 tab 事件、前端当场切换，
+  /// 不等松手；透镜跟手，当前项放大，跨项震动。返回钮不参与划选。
   @objc private func railPanned(_ gesture: UIPanGestureRecognizer) {
-    guard let rail = railView, let stack = stackView else { return }
+    guard let rail = railView else { return }
     let point = gesture.location(in: rail)
     let tabs = tabOrder
     func tabAtPoint() -> String? {
@@ -499,28 +529,72 @@ final class DuoNativeRail {
     }
     switch gesture.state {
     case .began, .changed:
-      guard abs(gesture.translation(in: rail).y) > 6 || previewTab != nil else { return }
-      if let tab = tabAtPoint(), tab != previewTab {
+      guard abs(gesture.translation(in: rail).y) > 6 || isPanning else { return }
+      let wasPanning = isPanning
+      isPanning = true
+      var crossed = false
+      if let tab = tabAtPoint() {
         previewTab = tab
-        selectionFeedback.selectionChanged()
-        updateButtonAppearances(animated: true)
-      }
-    case .ended:
-      if let tab = previewTab {
-        previewTab = nil
         if tab != selectedTab {
           selectedTab = tab
+          crossed = true
+          selectionFeedback.selectionChanged()
           DuoBridge.shared.emitNativeTabSelected(tab)
         }
+      }
+      // 外观只在起滑/跨项时刷新，透镜每帧跟手，避免 crossDissolve 叠加闪烁
+      if crossed || !wasPanning {
         updateButtonAppearances(animated: true)
       }
-    case .cancelled, .failed:
+      layoutLens(fingerY: point.y)
+    case .ended, .cancelled, .failed:
+      if isPanning {
+        lastPanEndedAt = Date()
+      }
+      isPanning = false
       previewTab = nil
       updateButtonAppearances(animated: true)
+      layoutLens(animated: true)
     default:
       break
     }
-    _ = stack
+  }
+
+  /// 透镜定位：滑动中中心跟手指（钳在首/末项中心之间）并微放大，
+  /// 其余时候弹簧落到当前项。尺寸取当前项按钮框、左右内缩 5。
+  private func layoutLens(fingerY: CGFloat? = nil, animated: Bool = false) {
+    guard let rail = railView, let lens = lensView, !rail.isHidden else { return }
+    let current = previewTab ?? selectedTab
+    guard let button = buttons[current] else { return }
+    let frame = button.convert(button.bounds, to: rail)
+    var centerY = frame.midY
+    if let fingerY = fingerY,
+       let first = buttons[tabOrder[0]],
+       let last = buttons[tabOrder[tabOrder.count - 1]] {
+      let minY = first.convert(first.bounds, to: rail).midY
+      let maxY = last.convert(last.bounds, to: rail).midY
+      centerY = max(minY, min(maxY, fingerY))
+    }
+    let target = CGRect(
+      x: 5, y: centerY - frame.height / 2,
+      width: max(0, rail.bounds.width - 10), height: frame.height
+    )
+    let apply = {
+      lens.frame = target
+      lens.layer.cornerRadius = target.height / 2
+      lens.transform = fingerY != nil
+        ? CGAffineTransform(scaleX: 1.07, y: 1.07)
+        : .identity
+    }
+    if animated && !UIAccessibility.isReduceMotionEnabled {
+      UIView.animate(
+        withDuration: 0.32, delay: 0,
+        usingSpringWithDamping: 0.72, initialSpringVelocity: 0.4,
+        options: [.allowUserInteraction, .beginFromCurrentState]
+      ) { apply() }
+    } else {
+      apply()
+    }
   }
 
   private func symbolName(for tab: String, selected: Bool) -> String {
@@ -546,6 +620,15 @@ final class DuoNativeRail {
   }
 
   private func updateButtonAppearances(animated: Bool = false) {
+    // 透镜与 CSS 胶囊同款：浅色半透 pill + 高光描边；
+    // 深色会话上仍是浅色透镜，透出底下内容、文字转白可读
+    if let lens = lensView {
+      lens.backgroundColor = themeDark
+        ? UIColor.white.withAlphaComponent(0.26)
+        : UIColor.white.withAlphaComponent(0.62)
+      lens.layer.borderColor = UIColor.white
+        .withAlphaComponent(themeDark ? 0.45 : 0.85).cgColor
+    }
     if let back = backButton {
       back.isHidden = !showBack
       var backConfig = UIButton.Configuration.plain()
@@ -584,35 +667,31 @@ final class DuoNativeRail {
         return attrs
       }
       config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2)
-      config.baseForegroundColor = selected ? .white : .secondaryLabel
-      if selected {
-        // 选中色全 App 统一深蓝灰（与网页 --select #334155 同色），绿色只留在线点
-        config.background.backgroundColor = UIColor(
-          red: 51.0 / 255.0, green: 65.0 / 255.0, blue: 85.0 / 255.0, alpha: 1.0
-        )
-        config.background.cornerRadius = 16
-      } else {
-        config.background.backgroundColor = .clear
-      }
-      // 划选/点选高亮 spring 弹性；减弱动态效果时直接落定
+      // 选中 pill 由透镜承担，按钮本身透明；前景靠 trait 明暗：
+      // 深色玻璃上 .label 为白、.secondaryLabel 为半透白
+      config.baseForegroundColor = selected ? .label : .secondaryLabel
+      config.background.backgroundColor = .clear
       if animated && !UIAccessibility.isReduceMotionEnabled {
         UIView.transition(
           with: button, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction]
         ) {
           button.configuration = config
         }
-        if selected {
-          button.transform = CGAffineTransform(scaleX: 1.07, y: 1.07)
-          UIView.animate(
-            withDuration: 0.38, delay: 0,
-            usingSpringWithDamping: 0.55, initialSpringVelocity: 0.6,
-            options: [.allowUserInteraction]
-          ) {
-            button.transform = .identity
-          }
-        }
       } else {
         button.configuration = config
+      }
+      // 当前项放大（划选中保持，落定后弹簧回落由下一次刷新触发）
+      let targetScale: CGFloat = selected && isPanning ? 1.14 : 1.0
+      if animated && !UIAccessibility.isReduceMotionEnabled {
+        UIView.animate(
+          withDuration: 0.24, delay: 0,
+          usingSpringWithDamping: 0.6, initialSpringVelocity: 0.5,
+          options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+          button.transform = CGAffineTransform(scaleX: targetScale, y: targetScale)
+        }
+      } else {
+        button.transform = CGAffineTransform(scaleX: targetScale, y: targetScale)
       }
     }
     if let badge = badgeLabel {
@@ -636,12 +715,22 @@ final class DuoNativeRail {
     guard shouldShow, let rail = ensureRailView(in: superview) else {
       railView?.isHidden = true
       DuoBridge.shared.nativeRailVisible = false
+      // 胶囊收起（弹窗/关会话/不可用）：会话框回到让 rail 带的框
+      AccountSessionCoordinator.shared.relayoutEmbeddedSession()
       return
     }
     superview.bringSubviewToFront(rail)
     rail.isHidden = false
-    // 与网页主题同步 trait，玻璃明暗与前景色才对（治灰紫发白）
+    // 与网页主题同步 trait，玻璃明暗与前景色才对（治灰紫发白）；
+    // 会话上前端传 dark，玻璃透出底下深色内容而非灰实心
     rail.overrideUserInterfaceStyle = themeDark ? .dark : .light
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *), let glass = rail.effect as? UIGlassEffect {
+      glass.tintColor = themeDark
+        ? UIColor.black.withAlphaComponent(0.22)
+        : UIColor.white.withAlphaComponent(0.12)
+    }
+    #endif
 
     let width: CGFloat = bounds.width >= 560 ? 64 : 56
     let height: CGFloat = showBack ? 252 : 196
@@ -665,6 +754,13 @@ final class DuoNativeRail {
     updateDot?.frame = CGRect(x: width - 16, y: height - 58, width: 8, height: 8)
 
     updateButtonAppearances()
+    if !isPanning {
+      layoutLens()
+    }
     DuoBridge.shared.nativeRailVisible = true
+    // 胶囊悬浮就位：会话框铺满到右边缘（横向右栏到边/外屏全宽到边）
+    AccountSessionCoordinator.shared.relayoutEmbeddedSession()
+    // 会话框扩张后把胶囊再提到最前，防被会话 view 盖住
+    superview.bringSubviewToFront(rail)
   }
 }

@@ -4918,7 +4918,7 @@ interface DuoStatePayload {
   nativeRailVisible: boolean;
 }
 
-let duoNativeRailVisible = false; // 原生 rail 已停用，保留变量可回滚
+let duoNativeRailVisible = false; // 原生悬浮胶囊是否真实显示（原生上报）
 void duoNativeRailVisible;
 function applyDuoState(state: DuoStatePayload | null | undefined): void {
   if (!state || typeof state !== "object") return;
@@ -4951,15 +4951,20 @@ function applyDuoState(state: DuoStatePayload | null | undefined): void {
     rootEl.style.removeProperty("--duo-occ-w");
     rootEl.style.removeProperty("--duo-occ-h");
   }
-  // Marcus 决定侧边改 CSS 胶囊、停用原生 rail：不再据 nativeRailVisible 隐藏 CSS rail
-  duoNativeRailVisible = false;
-  delete rootEl.dataset.nativeRail;
+  // 原生悬浮胶囊只在网页会话打开时显示（盖在会话之上，CSS rail
+  // 被原生子 VC 挡住够不着）；它真实显示时隐藏 CSS rail 防双 rail，
+  // 不可用/未显示时 CSS rail 保留作回退（会话框让出 rail 带）。
+  duoNativeRailVisible = Boolean(state.nativeRailVisible);
+  if (duoNativeRailVisible) {
+    rootEl.dataset.nativeRail = "1";
+  } else {
+    delete rootEl.dataset.nativeRail;
+  }
 }
 
 // 原生真玻璃 rail 同步：tab / 是否可见 / 角标。去重后才 invoke，
 // 避免全量重渲染时频繁跨桥。非 iOS 调用会失败并被吞掉，CSS rail 接管。
 let duoRailSyncSignature = "";
-let duoRailFrontendVisible = false;
 let duoRailShowBack = false;
 let duoWebSessionOpen = false;
 let duoRailUnread = 0;
@@ -4967,20 +4972,17 @@ let duoRailWarn = false;
 let duoRailUpdate = false;
 function syncDuoNativeRail(): void {
   if (snapshot?.platform !== "ios") return;
-  // 停用原生 rail（代码保留可回滚）：只发一次 visible:false 把已显示的原生 rail 收掉
-  if (duoRailSyncSignature !== "css-rail") {
-    duoRailSyncSignature = "css-rail";
-    invoke("duo_set_native_rail", {
-      tab: mobileTab, visible: false, showBack: false,
-      theme: effectiveTheme(), unread: 0, warn: false, update: false,
-    }).catch(() => { duoRailSyncSignature = ""; });
-  }
-  return;
+  // 方案取舍：会话铺满到右边缘后 CSS rail 被原生会话 VC 盖住，
+  // 故会话打开且无弹窗时改用原生悬浮玻璃胶囊（视觉与 CSS 胶囊
+  // 同款、深色变体透出会话）；列表页仍用 CSS rail。宿主 webview
+  // 置顶 + hitTest 穿透需改 Tauri 的 WKWebView 且背景不透明，否决。
+  const visible = duoWebSessionOpen && modal.kind === "none";
   const signature = [
     mobileTab,
-    duoRailFrontendVisible ? "1" : "0",
-    duoRailShowBack ? "1" : "0",
-    effectiveTheme(),
+    visible ? "1" : "0",
+    duoWebSessionOpen ? "1" : "0",
+    // 进会话自动深色玻璃变体，透出底下深色内容且文字可读
+    duoWebSessionOpen ? "dark" : effectiveTheme(),
     String(duoRailUnread),
     duoRailWarn ? "1" : "0",
     duoRailUpdate ? "1" : "0",
@@ -4989,9 +4991,9 @@ function syncDuoNativeRail(): void {
   duoRailSyncSignature = signature;
   invoke("duo_set_native_rail", {
     tab: mobileTab,
-    visible: duoRailFrontendVisible,
-    showBack: duoRailShowBack,
-    theme: effectiveTheme(),
+    visible,
+    showBack: duoWebSessionOpen,
+    theme: duoWebSessionOpen ? "dark" : effectiveTheme(),
     unread: duoRailUnread,
     warn: duoRailWarn,
     update: duoRailUpdate,
@@ -5023,6 +5025,7 @@ function closeDuoWebSession(): void {
   if (!duoWebSessionOpen) return;
   duoWebSessionOpen = false;
   invoke("duo_close_session").catch(() => {});
+  syncDuoNativeRail();
 }
 
 async function handleDuoRailBack(): Promise<void> {
@@ -5032,6 +5035,7 @@ async function handleDuoRailBack(): Promise<void> {
   }
   duoWebSessionOpen = false;
   mobileGroupListOpen = true;
+  syncDuoNativeRail();
   render();
 }
 
@@ -6281,6 +6285,7 @@ async function setModal(
   // Duo：弹窗打开时隐藏嵌入会话，避免盖住弹窗（含筛选齿轮设置）；关闭恢复。
   // 在 render 之前发出，原生先藏会话、弹窗随后上屏，不闪一帧被挡画面。
   syncDuoSessionHidden(true);
+  syncDuoNativeRail();
   if (wasOverlay !== nextOverlay) {
     lastSyncedDesktopOverlayActive = nextOverlay;
     try {
@@ -13448,8 +13453,6 @@ function render(): void {
 
   const wideMobileSplit =
     isMobile && mobileTab === "messages" && isWideMobileViewport();
-  duoRailFrontendVisible =
-    isMobile && (modal.kind === "none" || modal.kind === "cue-auth");
   duoRailShowBack =
     isMobile &&
     (modal.kind === "cue-auth" || showMobileGroupStage || duoWebSessionOpen);

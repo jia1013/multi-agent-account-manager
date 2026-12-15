@@ -272,6 +272,12 @@ final class AccountSessionCoordinator {
     vc?.setDuoEmbeddedHidden(hidden)
   }
 
+  /// 原生悬浮胶囊显隐变化后重算会话框（铺满右边缘 / 让出 rail 带）
+  func relayoutEmbeddedSession() {
+    lock.lock(); let vc = controllerRef; lock.unlock()
+    vc?.relayoutDuoFrame()
+  }
+
   func closeEmbeddedSessionFromRail() {
     lock.lock()
     let vc = controllerRef
@@ -517,17 +523,57 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
   }
 
-  /// Duo 形态嵌入宿主：横向占右栏，竖向/外屏占安全区内全宽（右让 rail）。
+  /// 会话背景衔接色：深色与网页会话底（#141414）一致，浅色近系统底。
+  /// VC/header/webview 全用它，进会话不再白闪/黑屏跳变。
+  static var sessionBackgroundColor: UIColor {
+    UIColor { trait in
+      trait.userInterfaceStyle == .dark
+        ? UIColor(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 20.0 / 255.0, alpha: 1.0)
+        : UIColor(red: 242.0 / 255.0, green: 242.0 / 255.0, blue: 247.0 / 255.0, alpha: 1.0)
+    }
+  }
+
+  private func applySessionBackground(to webView: WKWebView) {
+    let bg = Self.sessionBackgroundColor
+    webView.backgroundColor = bg
+    webView.scrollView.backgroundColor = bg
+    if #available(iOS 15.0, *) {
+      webView.underPageBackgroundColor = bg
+    }
+  }
+
+  /// Duo 形态嵌入宿主：横向占右栏，竖向/外屏全宽；
+  /// 原生悬浮胶囊就位时铺满到右边缘、胶囊浮在其上透出会话，
+  /// 否则让出 rail 带给 CSS rail 回退。
   func embedDuo(in hostVC: UIViewController) {
     isEmbeddedDuo = true
     hostVC.addChild(self)
     hostVC.view.addSubview(view)
     view.frame = Self.duoFrame(in: hostVC.view)
-    // 收紧底部黑块：抵消网页 env(safe-area-inset-bottom) 的重复留白
-    additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: -28, right: 0)
     didMove(toParent: hostVC)
     backButton.isHidden = true
+    relayoutDuoFrame()
     DuoNativeRail.shared.refreshLayout()
+  }
+
+  /// 按当前悬浮胶囊状态重算会话框与安全区（胶囊显隐/旋转时调用）。
+  func relayoutDuoFrame() {
+    guard isEmbeddedDuo, let hostView = parent?.view else { return }
+    let frame = Self.duoFrame(in: hostView)
+    if view.frame != frame {
+      view.frame = frame
+    }
+    // 铺满时背景到边、内容靠 safe-area 让开胶囊与右上状态簇：
+    // 总右 inset 至少 rail 带宽（宿主已有安全区则只补差额）；
+    // 底部 -28 抵消网页 env(safe-area-inset-bottom) 的重复留白。
+    let railBand: CGFloat = hostView.bounds.width >= 560 ? 84 : 76
+    let rightInset = DuoNativeRail.shared.canFloatOverSession
+      ? max(0, railBand - hostView.safeAreaInsets.right)
+      : 0
+    let insets = UIEdgeInsets(top: 0, left: 0, bottom: -28, right: rightInset)
+    if additionalSafeAreaInsets != insets {
+      additionalSafeAreaInsets = insets
+    }
   }
 
   func setDuoEmbeddedHidden(_ hidden: Bool) {
@@ -561,7 +607,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     removeFromHost()
   }
 
-  /// Duo 会话框：>=860 左列表 300 后起；右让 rail 带（64/56 + 20）；
+  /// Duo 会话框：>=860 左列表 300 后起（右栏到边）；竖向/外屏全宽到边。
+  /// 原生悬浮胶囊不可用时右让 rail 带（64/56 + 20）给 CSS rail。
   /// 普通形态全屏。折叠/旋转时 viewWillLayoutSubviews 重算。
   static func duoFrame(in hostView: UIView) -> CGRect {
     let bounds = hostView.bounds
@@ -569,21 +616,19 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let duoForm = bounds.width >= 560 || safeRight > 0
     guard duoForm else { return bounds }
     let railBand: CGFloat = bounds.width >= 560 ? 84 : 76
+    let rightReserve = DuoNativeRail.shared.canFloatOverSession ? 0 : railBand
     let x: CGFloat = bounds.width >= 860 ? 301 : 0
     return CGRect(
       x: x, y: 0,
-      width: max(0, bounds.width - x - railBand),
+      width: max(0, bounds.width - x - rightReserve),
       height: bounds.height
     )
   }
 
   override func viewWillLayoutSubviews() {
     super.viewWillLayoutSubviews()
-    if isEmbeddedDuo, let hostView = parent?.view {
-      let frame = Self.duoFrame(in: hostView)
-      if view.frame != frame {
-        view.frame = frame
-      }
+    if isEmbeddedDuo {
+      relayoutDuoFrame()
     }
     // 顶部黑边消除：header 背景顶到上沿，内容区在安全区下
     let topInset = view.safeAreaInsets.top
@@ -608,9 +653,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   private func setupUI() {
-    view.backgroundColor = .secondarySystemBackground
+    view.backgroundColor = Self.sessionBackgroundColor
 
-    headerView.backgroundColor = .secondarySystemBackground
+    headerView.backgroundColor = Self.sessionBackgroundColor
     headerView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(headerView)
 
@@ -644,11 +689,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     view.addSubview(contentContainer)
 
     popupContainer.isHidden = true
-    popupContainer.backgroundColor = .systemBackground
+    popupContainer.backgroundColor = Self.sessionBackgroundColor
     popupContainer.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(popupContainer)
 
-    popupHeader.backgroundColor = .tertiarySystemBackground
+    popupHeader.backgroundColor = Self.sessionBackgroundColor
     popupHeader.translatesAutoresizingMaskIntoConstraints = false
     popupContainer.addSubview(popupHeader)
 
@@ -686,7 +731,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
       backButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
 
-      reloadButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
+      // 刷新钮避让右上状态簇/悬浮胶囊：贴安全区右沿而非框右沿
+      reloadButton.trailingAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12
+      ),
 
       spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
 
@@ -713,7 +761,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupDomainLabel.centerYAnchor.constraint(equalTo: popupHeader.centerYAnchor),
       popupDomainLabel.trailingAnchor.constraint(lessThanOrEqualTo: popupCloseButton.leadingAnchor, constant: -8),
 
-      popupCloseButton.trailingAnchor.constraint(equalTo: popupHeader.trailingAnchor, constant: -12),
+      popupCloseButton.trailingAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12
+      ),
       popupCloseButton.centerYAnchor.constraint(equalTo: popupHeader.centerYAnchor),
 
       popupWebSlot.topAnchor.constraint(equalTo: popupHeader.bottomAnchor),
@@ -810,6 +860,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     let wv = WKWebView(frame: .zero, configuration: config)
+    applySessionBackground(to: wv)
     wv.navigationDelegate = self
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
@@ -1310,6 +1361,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       )
     }
     let popup = WKWebView(frame: .zero, configuration: configuration)
+    applySessionBackground(to: popup)
     popup.navigationDelegate = self
     popup.uiDelegate = self
     popup.customUserAgent = Self.safariUserAgent
