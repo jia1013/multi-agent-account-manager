@@ -510,7 +510,7 @@ final class DuoNativeRail {
   /// 手指划选（仿微信）：跨到新项立即发 tab 事件、前端当场切换，
   /// 不等松手；透镜跟手，当前项放大，跨项震动。返回钮不参与划选。
   @objc private func railPanned(_ gesture: UIPanGestureRecognizer) {
-    guard let rail = railView else { return }
+    guard let rail = railView, !showBack else { return }
     let point = gesture.location(in: rail)
     let tabs = tabOrder
     func tabAtPoint() -> String? {
@@ -634,7 +634,10 @@ final class DuoNativeRail {
       var backConfig = UIButton.Configuration.plain()
       backConfig.image = UIImage(
         systemName: "chevron.backward",
-        withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold, scale: .medium)
+      )
+      backConfig.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+        pointSize: 14, weight: .semibold, scale: .medium
       )
       backConfig.title = AccountSessionLanguage.text("返回", "Back")
       backConfig.imagePlacement = .top
@@ -648,14 +651,18 @@ final class DuoNativeRail {
       backConfig.baseForegroundColor = .label
       back.configuration = backConfig
     }
+    // 进会话只留返回：tab 钮与透镜全藏，与列表页 CSS 胶囊同尺寸同玻璃，
+    // 不再出现巨大双层选中图标
+    lensView?.isHidden = showBack
     for tab in tabOrder {
       guard let button = buttons[tab] else { continue }
+      button.isHidden = showBack
       let selected = tab == (previewTab ?? selectedTab)
       var config = UIButton.Configuration.plain()
       config.image = UIImage(
         systemName: symbolName(for: tab, selected: selected),
         withConfiguration: UIImage.SymbolConfiguration(
-          pointSize: 20, weight: selected ? .semibold : .regular
+          pointSize: 15, weight: selected ? .semibold : .regular, scale: .medium
         )
       )
       config.imagePlacement = .top
@@ -695,11 +702,11 @@ final class DuoNativeRail {
       }
     }
     if let badge = badgeLabel {
-      badge.isHidden = unreadCount <= 0
+      badge.isHidden = showBack || unreadCount <= 0
       badge.text = unreadCount > 99 ? "99+" : "\(unreadCount)"
     }
-    warnDot?.isHidden = !(unreadCount <= 0 && hasAuthWarning)
-    updateDot?.isHidden = !hasUpdate
+    warnDot?.isHidden = showBack || !(unreadCount <= 0 && hasAuthWarning)
+    updateDot?.isHidden = showBack || !hasUpdate
   }
 
   /// 折叠/旋转/键盘/relayout 后调用；位置与第二层 CSS rail 一致：
@@ -727,13 +734,13 @@ final class DuoNativeRail {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *), let glass = rail.effect as? UIGlassEffect {
       glass.tintColor = themeDark
-        ? UIColor.black.withAlphaComponent(0.22)
-        : UIColor.white.withAlphaComponent(0.12)
+        ? UIColor.black.withAlphaComponent(0.08)
+        : UIColor.white.withAlphaComponent(0.06)
     }
     #endif
 
     let width: CGFloat = bounds.width >= 560 ? 64 : 56
-    let height: CGFloat = showBack ? 252 : 196
+    let height: CGFloat = showBack ? 76 : 196
     let x = bounds.width - 10 - width
     var y = (bounds.height - height) / 2
     // 避开右上状态簇与 home indicator

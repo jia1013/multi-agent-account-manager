@@ -474,6 +474,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var pendingDismiss = false
   private(set) var isEmbeddedDuo = false
   private var headerHeightConstraint: NSLayoutConstraint?
+  private var reloadTrailingConstraint: NSLayoutConstraint?
   private var headerCenterYConstraints: [NSLayoutConstraint] = []
   private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?)] = [:]
 
@@ -523,8 +524,22 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
   }
 
-  /// 会话背景衔接色：深色与网页会话底（#141414）一致，浅色近系统底。
-  /// VC/header/webview 全用它，进会话不再白闪/黑屏跳变。
+  /// 会话背景衔接色：Muse/Hark 网页会话本身是深色底（#141414），
+  /// 不跟系统浅色 trait 走，否则加载期白闪、白块与四周黑边；
+  /// 其余站点跟 trait。VC/header/webview 全用它且铺满。
+  var isDarkSession: Bool {
+    currentSpec.providerId == "muse" || currentSpec.providerId == "hark"
+  }
+  var sessionBackgroundColor: UIColor {
+    if isDarkSession {
+      return UIColor(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 20.0 / 255.0, alpha: 1.0)
+    }
+    return UIColor { trait in
+      trait.userInterfaceStyle == .dark
+        ? UIColor(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 20.0 / 255.0, alpha: 1.0)
+        : UIColor(red: 242.0 / 255.0, green: 242.0 / 255.0, blue: 247.0 / 255.0, alpha: 1.0)
+    }
+  }
   static var sessionBackgroundColor: UIColor {
     UIColor { trait in
       trait.userInterfaceStyle == .dark
@@ -533,8 +548,25 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
   }
 
+  private func applySessionChrome() {
+    let bg = sessionBackgroundColor
+    view.backgroundColor = bg
+    headerView.backgroundColor = bg
+    contentContainer.backgroundColor = bg
+    popupContainer.backgroundColor = bg
+    popupHeader.backgroundColor = bg
+    let fg: UIColor = isDarkSession ? .white : .label
+    titleLabel.textColor = fg
+    reloadButton.setTitleColor(isDarkSession ? .systemBlue : nil, for: .normal)
+    backButton.setTitleColor(fg, for: .normal)
+    spinner.color = isDarkSession ? .white : nil
+    if let wv = mainWebView { applySessionBackground(to: wv) }
+    if let pv = popupWebView { applySessionBackground(to: pv) }
+  }
+
   private func applySessionBackground(to webView: WKWebView) {
-    let bg = Self.sessionBackgroundColor
+    let bg = sessionBackgroundColor
+    webView.isOpaque = true
     webView.backgroundColor = bg
     webView.scrollView.backgroundColor = bg
     if #available(iOS 15.0, *) {
@@ -563,17 +595,21 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if view.frame != frame {
       view.frame = frame
     }
-    // 铺满时背景到边、内容靠 safe-area 让开胶囊与右上状态簇：
-    // 总右 inset 至少 rail 带宽（宿主已有安全区则只补差额）；
-    // 底部 -28 抵消网页 env(safe-area-inset-bottom) 的重复留白。
-    let railBand: CGFloat = hostView.bounds.width >= 560 ? 84 : 76
-    let rightInset = DuoNativeRail.shared.canFloatOverSession
-      ? max(0, railBand - hostView.safeAreaInsets.right)
-      : 0
-    let insets = UIEdgeInsets(top: 0, left: 0, bottom: -28, right: rightInset)
+    // 背景与内容都铺满到边、返回胶囊悬浮其上：用负 additional inset
+    // 抵消宿主右/左/下安全区。Duo 右侧状态簇使 safeRight 很大，旧做法
+    // 再叠 rail 带，网页 env(safe-area-inset-right) 把内容列挤窄靠左、
+    // 加载白块四周留黑边。抵消后 env 右/下为 0，页面真正铺满。
+    let hostInsets = hostView.safeAreaInsets
+    let insets = UIEdgeInsets(
+      top: 0, left: -hostInsets.left,
+      bottom: -hostInsets.bottom, right: -hostInsets.right
+    )
     if additionalSafeAreaInsets != insets {
       additionalSafeAreaInsets = insets
     }
+    // 刷新钮仍避右上状态簇：有右安全区时让开它，否则贴右沿
+    let reloadReserve: CGFloat = hostInsets.right > 0 ? hostInsets.right + 12 : 12
+    reloadTrailingConstraint?.constant = -reloadReserve
   }
 
   func setDuoEmbeddedHidden(_ hidden: Bool) {
@@ -625,6 +661,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     )
   }
 
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    if isEmbeddedDuo {
+      relayoutDuoFrame()
+    }
+  }
+
   override func viewWillLayoutSubviews() {
     super.viewWillLayoutSubviews()
     if isEmbeddedDuo {
@@ -653,9 +696,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   private func setupUI() {
-    view.backgroundColor = Self.sessionBackgroundColor
+    view.backgroundColor = sessionBackgroundColor
 
-    headerView.backgroundColor = Self.sessionBackgroundColor
+    headerView.backgroundColor = sessionBackgroundColor
     headerView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(headerView)
 
@@ -689,11 +732,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     view.addSubview(contentContainer)
 
     popupContainer.isHidden = true
-    popupContainer.backgroundColor = Self.sessionBackgroundColor
+    popupContainer.backgroundColor = sessionBackgroundColor
     popupContainer.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(popupContainer)
 
-    popupHeader.backgroundColor = Self.sessionBackgroundColor
+    popupHeader.backgroundColor = sessionBackgroundColor
     popupHeader.translatesAutoresizingMaskIntoConstraints = false
     popupContainer.addSubview(popupHeader)
 
@@ -712,6 +755,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     popupContainer.addSubview(popupWebSlot)
 
     headerHeightConstraint = headerView.heightAnchor.constraint(equalToConstant: 46)
+    reloadTrailingConstraint = reloadButton.trailingAnchor.constraint(
+      equalTo: view.trailingAnchor, constant: -12
+    )
     headerCenterYConstraints = [
       backButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
       reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
@@ -723,6 +769,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       headerHeightConstraint!,
+      reloadTrailingConstraint!,
 
       separator.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
@@ -731,10 +778,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
       backButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
 
-      // 刷新钮避让右上状态簇/悬浮胶囊：贴安全区右沿而非框右沿
-      reloadButton.trailingAnchor.constraint(
-        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12
-      ),
+      // 刷新钮避让右上状态簇：常量由 relayoutDuoFrame 按宿主安全区更新
+      //（安全区已被负 inset 抵消，不能再锚 safeAreaLayoutGuide）
 
       spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
 
@@ -762,7 +807,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupDomainLabel.trailingAnchor.constraint(lessThanOrEqualTo: popupCloseButton.leadingAnchor, constant: -8),
 
       popupCloseButton.trailingAnchor.constraint(
-        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12
+        equalTo: view.trailingAnchor, constant: -76
       ),
       popupCloseButton.centerYAnchor.constraint(equalTo: popupHeader.centerYAnchor),
 
@@ -788,6 +833,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     reloadButton.setTitle(AccountSessionLanguage.text("刷新", "Refresh"), for: .normal)
     popupCloseButton.setTitle(AccountSessionLanguage.text("关闭弹窗", "Close"), for: .normal)
     titleLabel.text = AccountSessionLanguage.localizeTitle("\(spec.providerName) · \(spec.alias)")
+    applySessionChrome()
 
     closePopupWebView()
     cancelAllDownloads()
