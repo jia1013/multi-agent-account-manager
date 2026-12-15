@@ -785,6 +785,11 @@ impl SessionManager {
               tauri::async_runtime::spawn(async move {
                 let _ = mgr_bg.refresh_cue_account_status(&app_bg, &uuid_bg).await;
               });
+            } else if key.provider_id.is_muse()
+              && acc.auth_state == AuthState::Authenticated
+            {
+              // 打开 Muse 原生单聊：后台对账服务端主聊天历史（节流/静默失败）。
+              self.spawn_muse_direct_history_sync(app, &key.uuid);
             } else if (key.provider_id.is_xiaodou() || key.provider_id.is_dot())
               && acc.auth_state == AuthState::Authenticated
             {
@@ -1060,6 +1065,11 @@ impl SessionManager {
             tauri::async_runtime::spawn(async move {
               let _ = mgr_bg.refresh_cue_account_status(&app_bg, &uuid_bg).await;
             });
+          } else if key.provider_id.is_muse()
+            && acc.auth_state == AuthState::Authenticated
+          {
+            // 打开 Muse 原生单聊：后台对账服务端主聊天历史（节流/静默失败）。
+            self.spawn_muse_direct_history_sync(app, &key.uuid);
           } else if key.provider_id.is_xiaodou() && acc.auth_state == AuthState::Authenticated {
             let mgr_bg = Arc::clone(self);
             let app_bg = app.clone();

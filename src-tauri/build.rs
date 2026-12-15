@@ -16,6 +16,7 @@ const APP_COMMANDS: &[&str] = &[
   "start_cue_browser_login",
   "import_cue_token_or_cookies",
   "refresh_cue_account_status",
+  "sync_muse_direct_history",
   "sync_cue_agents",
   "select_cue_agent",
   "save_cue_custom_role",

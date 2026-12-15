@@ -2178,3 +2178,161 @@
 
     let _ = std::fs::remove_dir_all(&temp_dir);
   }
+
+  #[test]
+  fn muse_history_merge_dedup_archived_and_ordering() {
+    use crate::protocol_muse::MuseHistoryMessage;
+
+    fn local_msg(id: &str, role: &str, content: &str, ts: u64, remote_id: Option<&str>) -> GroupChatMessage {
+      GroupChatMessage {
+        id: id.to_string(),
+        role: role.to_string(),
+        sender: None,
+        sender_name: String::new(),
+        content: content.to_string(),
+        created_at_ms: ts,
+        status: GroupReplyStatus::Done,
+        targets: Vec::new(),
+        error: None,
+        stage_label: None,
+        hop_depth: 0,
+        auto_routed_channel: None,
+        media: Vec::new(),
+        pending_approval: None,
+        remote_id: remote_id.map(|s| s.to_string()),
+        note_actions: Vec::new(),
+        reply_to_id: None,
+        task: None,
+      }
+    }
+    fn remote_msg(
+      remote_id: Option<&str>,
+      role: &str,
+      content: &str,
+      ts: Option<u64>,
+    ) -> MuseHistoryMessage {
+      MuseHistoryMessage {
+        remote_id: remote_id.map(|s| s.to_string()),
+        alt_remote_ids: Vec::new(),
+        role: role.to_string(),
+        content: content.to_string(),
+        created_at_ms: ts,
+        media: Vec::new(),
+      }
+    }
+
+    let key = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "00000000-0000-4000-8000-0000000000aa".to_string(),
+    };
+    let mut chat = CueDirectChatRecord {
+      provider_id: Some(ProviderId::muse()),
+      account_uuid: key.uuid.clone(),
+      thread_url: None,
+      last_remote_event_id: None,
+      active_topic_id: Some("topic-active".to_string()),
+      active_topic_title: None,
+      archived_topics: vec![DirectChatTopic {
+        id: "topic-old".to_string(),
+        title: "旧话题".to_string(),
+        thread_url: None,
+        last_remote_event_id: None,
+        updated_at_ms: 1,
+        messages: vec![local_msg("old-1", "user", "归档里的问题", 1_000, Some("r-old"))],
+      }],
+      messages: vec![
+        // 本地原生发送：remote_id 为空，靠内容匹配回填
+        local_msg("l-u1", "user", "本地问的问题", 10_000, None),
+        // 本地合并了两个气泡的回复
+        local_msg(
+          "l-a1",
+          "assistant",
+          "第一段回复内容比较长一些。\n\n第二段回复内容也比较长。",
+          11_000,
+          None,
+        ),
+      ],
+    };
+
+    let remote = vec![
+      // 归档话题里的消息不回填
+      remote_msg(Some("r-old"), "user", "归档里的问题", Some(1_000)),
+      // 网页端更早的一轮（带时间戳，应排到本地消息之前）
+      remote_msg(Some("r-w1"), "user", "网页上问的问题", Some(5_000)),
+      remote_msg(Some("r-w2"), "assistant", "网页上的回答", Some(6_000)),
+      // 与本地发送相同的一轮：内容匹配，不重复导入
+      remote_msg(Some("r-u1"), "user", "本地问的问题", Some(10_000)),
+      remote_msg(Some("r-a1"), "assistant", "第一段回复内容比较长一些。", Some(10_500)),
+      remote_msg(Some("r-a2"), "assistant", "第二段回复内容也比较长。", Some(10_800)),
+      // 网页端最新一轮（无时间戳，靠锚点排到最后）
+      remote_msg(Some("r-w3"), "user", "网页最新问题", None),
+      remote_msg(Some("r-w4"), "assistant", "网页最新回答", None),
+    ];
+    let dirty = SessionManager::merge_muse_history_into_chat(
+      &mut chat,
+      &key,
+      "Rocky",
+      remote.clone(),
+      20_000,
+    );
+    assert!(dirty);
+    let contents: Vec<&str> = chat.messages.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(
+      contents,
+      vec![
+        "网页上问的问题",
+        "网页上的回答",
+        "本地问的问题",
+        "第一段回复内容比较长一些。\n\n第二段回复内容也比较长。",
+        "网页最新问题",
+        "网页最新回答",
+      ]
+    );
+    // 本地消息回填了 remote_id；归档话题原样不动
+    assert_eq!(chat.messages[2].remote_id.as_deref(), Some("r-u1"));
+    assert_eq!(chat.messages[3].remote_id.as_deref(), Some("r-a1"));
+    assert_eq!(chat.archived_topics[0].messages.len(), 1);
+
+    // 重复对账同一批历史：不重复、不再产生变化（第二气泡靠子串匹配抑制）
+    let dirty2 = SessionManager::merge_muse_history_into_chat(
+      &mut chat,
+      &key,
+      "Rocky",
+      remote,
+      30_000,
+    );
+    assert!(!dirty2);
+    assert_eq!(chat.messages.len(), 6);
+
+    // 相同内容的两条远程 user 消息只配一条本地，另一条作为新消息导入
+    let mut chat2 = CueDirectChatRecord {
+      provider_id: Some(ProviderId::muse()),
+      account_uuid: key.uuid.clone(),
+      thread_url: None,
+      last_remote_event_id: None,
+      active_topic_id: None,
+      active_topic_title: None,
+      archived_topics: Vec::new(),
+      messages: vec![local_msg("l-1", "user", "好的", 10_000, None)],
+    };
+    let dup_remote = vec![
+      remote_msg(Some("r-1"), "user", "好的", Some(10_000)),
+      remote_msg(Some("r-2"), "user", "好的", Some(12_000)),
+    ];
+    assert!(SessionManager::merge_muse_history_into_chat(
+      &mut chat2,
+      &key,
+      "Rocky",
+      dup_remote.clone(),
+      20_000,
+    ));
+    assert_eq!(chat2.messages.len(), 2);
+    assert!(!SessionManager::merge_muse_history_into_chat(
+      &mut chat2,
+      &key,
+      "Rocky",
+      dup_remote,
+      30_000,
+    ));
+    assert_eq!(chat2.messages.len(), 2);
+  }

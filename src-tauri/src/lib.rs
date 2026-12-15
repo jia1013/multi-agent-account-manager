@@ -199,6 +199,23 @@ async fn refresh_cue_account_status(
   mgr.refresh_cue_account_status(&app, &uuid).await
 }
 
+/// 打开 Muse 原生单聊时触发服务端主聊天历史对账。
+/// 立即返回、后台异步拉取合并（节流与静默失败都在 SessionManager 内），
+/// 有变化时通过快照推送刷新界面，不阻塞打开聊天。
+#[tauri::command]
+async fn sync_muse_direct_history(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以同步 Muse 单聊历史".to_string());
+  }
+  mgr.spawn_muse_direct_history_sync(&app, &uuid);
+  Ok(())
+}
+
 #[tauri::command]
 async fn sync_cue_agents(
   app: AppHandle,
@@ -3232,6 +3249,7 @@ pub fn run() {
       start_cue_browser_login,
       import_cue_token_or_cookies,
       refresh_cue_account_status,
+      sync_muse_direct_history,
       sync_cue_agents,
       select_cue_agent,
       save_cue_custom_role,

@@ -1,5 +1,13 @@
 use super::*;
 
+/// Muse 原生单聊历史对账的节流表：uuid -> (上次尝试时间 ms, 是否进行中)。
+/// 同一账号 20 秒内重复打开只拉一次；本地发送完成会清掉时间戳，
+/// 保证发完新消息后再次打开能立即对账。
+static MUSE_HISTORY_SYNC_STATE: std::sync::OnceLock<
+  std::sync::Mutex<HashMap<String, (u64, bool)>>,
+> = std::sync::OnceLock::new();
+const MUSE_HISTORY_SYNC_MIN_INTERVAL_MS: u64 = 20_000;
+
 impl SessionManager {
   pub(super) fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
     acc.provider_id.is_cue()
@@ -145,6 +153,450 @@ impl SessionManager {
         latest_user_content
       ))
     }
+  }
+
+  fn muse_history_sync_try_begin(uuid: &str) -> bool {
+    let map = MUSE_HISTORY_SYNC_STATE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let Ok(mut guard) = map.lock() else {
+      return false;
+    };
+    let now = now_ms();
+    let entry = guard.entry(uuid.to_string()).or_insert((0, false));
+    if entry.1 || now.saturating_sub(entry.0) < MUSE_HISTORY_SYNC_MIN_INTERVAL_MS {
+      return false;
+    }
+    entry.0 = now;
+    entry.1 = true;
+    true
+  }
+
+  fn muse_history_sync_finish(uuid: &str, success: bool) {
+    let map = MUSE_HISTORY_SYNC_STATE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+      if let Some(entry) = guard.get_mut(uuid) {
+        entry.1 = false;
+        if success {
+          entry.0 = now_ms();
+        } else {
+          // 失败只等约 5 秒再允许重试，避免接口抖动时打开即风暴。
+          entry.0 = now_ms().saturating_sub(MUSE_HISTORY_SYNC_MIN_INTERVAL_MS - 5_000);
+        }
+      }
+    }
+  }
+
+  pub(super) fn clear_muse_history_sync_throttle(uuid: &str) {
+    let map = MUSE_HISTORY_SYNC_STATE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+      if let Some(entry) = guard.get_mut(uuid) {
+        if !entry.1 {
+          entry.0 = 0;
+        }
+      }
+    }
+  }
+
+  /// 打开 Muse 原生单聊时后台对账服务端主聊天历史。不阻塞 UI，
+  /// 失败静默；合并有变化时落盘并推送新快照刷新界面。
+  pub fn spawn_muse_direct_history_sync(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) {
+    let Some(uuid) = normalize_uuid(raw_uuid) else {
+      return;
+    };
+    if !Self::muse_history_sync_try_begin(&uuid) {
+      return;
+    }
+    let mgr = Arc::clone(self);
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+      let success = mgr.sync_muse_direct_history(&app_h, &uuid).await;
+      Self::muse_history_sync_finish(&uuid, success);
+    });
+  }
+
+  async fn sync_muse_direct_history(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+  ) -> bool {
+    let key = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: uuid.to_string(),
+    };
+    let has_inflight = self
+      .direct_inflight_cancels
+      .lock()
+      .map(|m| m.keys().any(|(p, u, _)| p.is_muse() && u == uuid))
+      .unwrap_or(false);
+    if has_inflight {
+      // 正在发送时不对账，避免与流式回复竞态；发送完成会清节流，下次打开再对。
+      return true;
+    }
+    let (alias, proxy_url, skip_media_ids) = {
+      let locked = self.inner.lock().await;
+      let Some(acc) = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      else {
+        return true;
+      };
+      if acc.auth_state != AuthState::Authenticated {
+        return true;
+      }
+      let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
+        return false;
+      };
+      let skip_media_ids: HashSet<String> = locked
+        .store
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
+            && c.account_uuid == uuid
+        })
+        .map(|c| {
+          c.messages
+            .iter()
+            .filter(|m| !m.media.is_empty())
+            .filter_map(|m| m.remote_id.clone())
+            .collect()
+        })
+        .unwrap_or_default();
+      (acc.alias.clone(), proxy, skip_media_ids)
+    };
+    let cookie_header = self
+      .read_protocol_cookie_header_for_key(app, &key)
+      .await
+      .unwrap_or_default();
+    if cookie_header.trim().is_empty() {
+      return false;
+    }
+    let Some(remote) = crate::protocol_muse::fetch_muse_history_messages(
+      proxy_url.as_ref(),
+      &cookie_header,
+      50,
+      &skip_media_ids,
+    )
+    .await
+    else {
+      return false;
+    };
+    if remote.is_empty() {
+      return true;
+    }
+
+    let snap_opt = {
+      let mut locked = self.inner.lock().await;
+      let still_authed = locked.store.accounts.iter().any(|a| {
+        a.provider_id == key.provider_id
+          && a.uuid == key.uuid
+          && a.auth_state == AuthState::Authenticated
+      });
+      if !still_authed {
+        return true;
+      }
+      let has_inflight_now = self
+        .direct_inflight_cancels
+        .lock()
+        .map(|m| m.keys().any(|(p, u, _)| p.is_muse() && u == uuid))
+        .unwrap_or(false);
+      if has_inflight_now {
+        return true;
+      }
+      let existing_pos = locked.store.cue_direct_chats.iter().position(|c| {
+        c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
+          && c.account_uuid == uuid
+      });
+      let (pos, created) = match existing_pos {
+        Some(p) => (p, false),
+        None => {
+          locked.store.cue_direct_chats.push(CueDirectChatRecord {
+            provider_id: Some(ProviderId::muse()),
+            account_uuid: uuid.to_string(),
+            thread_url: None,
+            last_remote_event_id: None,
+            active_topic_id: None,
+            active_topic_title: None,
+            archived_topics: Vec::new(),
+            messages: Vec::new(),
+          });
+          (locked.store.cue_direct_chats.len() - 1, true)
+        }
+      };
+      let dirty = Self::merge_muse_history_into_chat(
+        &mut locked.store.cue_direct_chats[pos],
+        &key,
+        &alias,
+        remote,
+        now_ms(),
+      );
+      if !dirty {
+        if created {
+          locked.store.cue_direct_chats.remove(pos);
+        }
+        return true;
+      }
+      if locked.persist().is_err() {
+        return false;
+      }
+      self.mark_store_dirty();
+      Some(Self::snapshot_from_locked(&locked))
+    };
+    if let Some(snap) = snap_opt {
+      self.emit_snapshot(app, &snap);
+    }
+    true
+  }
+
+  /// 把服务端主聊天历史合并进当前话题（active topic 的 messages）。
+  /// 归档话题不回填、其 remote_id 命中直接跳过（清屏/切话题后不复活旧消息）。
+  /// 去重键：remote 的 message_id/node_id/id 任一命中本地 remote_id；
+  /// 本地原生发送的消息 remote_id 为空，再按角色+内容匹配并回填 remote_id。
+  /// 返回是否有变化。
+  pub(super) fn merge_muse_history_into_chat(
+    chat: &mut CueDirectChatRecord,
+    key: &AccountKey,
+    alias: &str,
+    remote: Vec<crate::protocol_muse::MuseHistoryMessage>,
+    now: u64,
+  ) -> bool {
+    if remote.is_empty() {
+      return false;
+    }
+    let archived_ids: HashSet<String> = chat
+      .archived_topics
+      .iter()
+      .filter(|t| Some(t.id.as_str()) != chat.active_topic_id.as_deref())
+      .flat_map(|t| t.messages.iter())
+      .filter_map(|m| m.remote_id.clone())
+      .collect();
+
+    // 第一遍分类：归档跳过 / 命中本地 / 新增。内容匹配的本地消息只消费一次，
+    // 避免两条相同内容的远程消息（“好的”×2）配到同一条本地消息上。
+    #[derive(Clone, Copy, PartialEq)]
+    enum Class {
+      Archived,
+      Matched(usize),
+      New,
+    }
+    let mut classes: Vec<Class> = Vec::with_capacity(remote.len());
+    let mut consumed: HashSet<usize> = HashSet::new();
+    for r in &remote {
+      let all_ids: Vec<&str> = r
+        .remote_id
+        .iter()
+        .chain(r.alt_remote_ids.iter())
+        .map(|s| s.as_str())
+        .collect();
+      if all_ids.iter().any(|id| archived_ids.contains(*id)) {
+        classes.push(Class::Archived);
+        continue;
+      }
+      let by_id = if all_ids.is_empty() {
+        None
+      } else {
+        chat.messages.iter().position(|m| {
+          m.remote_id
+            .as_deref()
+            .is_some_and(|rid| all_ids.contains(&rid))
+        })
+      };
+      if let Some(idx) = by_id {
+        consumed.insert(idx);
+        classes.push(Class::Matched(idx));
+        continue;
+      }
+      let rtext = r.content.trim();
+      let by_content = if rtext.is_empty() {
+        None
+      } else {
+        // 精确匹配按顺序配对；assistant 气泡是本地合并回复的子串时从后往前找，
+        // 优先归到最近一轮，避免误配到更早的同文引用。
+        let exact = chat.messages.iter().enumerate().find_map(|(idx, m)| {
+          if !consumed.contains(&idx)
+            && m.remote_id.is_none()
+            && m.role == r.role
+            && m.status == GroupReplyStatus::Done
+            && m.content.trim() == rtext
+          {
+            Some(idx)
+          } else {
+            None
+          }
+        });
+        match exact {
+          Some(idx) => Some((idx, true)),
+          None => {
+            if r.role != "assistant" || rtext.chars().count() < 12 {
+              None
+            } else {
+              // 本地流式回复把多气泡合并成一条，服务端历史里是多条：
+              // 气泡文本是本地合并文本的子串（或反之）即视为同一回复。
+              // 这类匹配不消费本地消息、也不要求 remote_id 为空，
+              // 否则第二气泡会在本次或下次对账时重复导入。
+              chat
+                .messages
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(idx, m)| {
+                  let ltext = m.content.trim();
+                  if m.role == "assistant"
+                    && m.status == GroupReplyStatus::Done
+                    && !ltext.is_empty()
+                    && ltext != rtext
+                    && (ltext.contains(rtext) || rtext.starts_with(ltext))
+                  {
+                    Some((idx, false))
+                  } else {
+                    None
+                  }
+                })
+            }
+          }
+        }
+      };
+      match by_content {
+        Some((idx, consume)) => {
+          if consume {
+            consumed.insert(idx);
+          }
+          classes.push(Class::Matched(idx));
+        }
+        None => classes.push(Class::New),
+      }
+    }
+
+    // 锚点时间：命中本地消息的时间戳，用于无时间字段的新消息插队定位。
+    let anchor_ts: Vec<Option<u64>> = classes
+      .iter()
+      .map(|c| match c {
+        Class::Matched(idx) => {
+          let ts = chat.messages[*idx].created_at_ms;
+          if ts > 0 {
+            Some(ts)
+          } else {
+            None
+          }
+        }
+        _ => None,
+      })
+      .collect();
+    let max_local_ts = chat
+      .messages
+      .iter()
+      .map(|m| m.created_at_ms)
+      .max()
+      .unwrap_or(0);
+    let total = remote.len();
+
+    let mut dirty = false;
+    let mut new_messages: Vec<GroupChatMessage> = Vec::new();
+    for (i, r) in remote.into_iter().enumerate() {
+      match classes[i] {
+        Class::Archived => {}
+        Class::Matched(idx) => {
+          let local = &mut chat.messages[idx];
+          if local.remote_id.is_none() {
+            if let Some(rid) = r.remote_id.clone() {
+              local.remote_id = Some(rid);
+              dirty = true;
+            }
+          }
+          if r.role == "assistant" {
+            let rtext = r.content.trim();
+            let ltext = local.content.trim().to_string();
+            if !rtext.is_empty()
+              && (ltext.is_empty()
+                || (rtext.chars().count() > ltext.chars().count()
+                  && rtext.starts_with(&ltext)))
+            {
+              local.content = rtext.to_string();
+              dirty = true;
+            }
+          }
+          if local.media.is_empty() && !r.media.is_empty() {
+            local.media = r.media;
+            dirty = true;
+          }
+        }
+        Class::New => {
+          let created_at_ms = if let Some(ts) = r.created_at_ms.filter(|t| *t > 0) {
+            ts
+          } else if let Some((prev_i, prev_ts)) = (0..i)
+            .rev()
+            .find_map(|j| anchor_ts[j].map(|ts| (j, ts)))
+          {
+            let dist = (i - prev_i) as u64;
+            let candidate = prev_ts.saturating_add(dist.saturating_mul(1000));
+            let next_ts = (i + 1..total).find_map(|j| anchor_ts[j]);
+            match next_ts {
+              Some(nts) if candidate >= nts => prev_ts.saturating_add(dist),
+              _ => candidate,
+            }
+          } else if let Some((next_i, next_ts)) =
+            (i + 1..total).find_map(|j| anchor_ts[j].map(|ts| (j, ts)))
+          {
+            next_ts
+              .saturating_sub(((next_i - i) as u64).saturating_mul(1000))
+              .max(1)
+          } else if max_local_ts > 0 {
+            max_local_ts.saturating_add(((i + 1) as u64).saturating_mul(1000))
+          } else {
+            now.saturating_sub(((total - i) as u64).saturating_mul(1000))
+              .max(1)
+          };
+          new_messages.push(GroupChatMessage {
+            id: match &r.remote_id {
+              Some(rid) => format!("muse-{rid}"),
+              None => Uuid::new_v4().hyphenated().to_string(),
+            },
+            role: r.role.clone(),
+            sender: if r.role == "assistant" {
+              Some(key.clone())
+            } else {
+              None
+            },
+            sender_name: if r.role == "assistant" {
+              alias.to_string()
+            } else {
+              "我".to_string()
+            },
+            content: r.content.trim().to_string(),
+            created_at_ms,
+            status: GroupReplyStatus::Done,
+            targets: if r.role == "user" {
+              vec![key.clone()]
+            } else {
+              Vec::new()
+            },
+            error: None,
+            stage_label: None,
+            hop_depth: 0,
+            auto_routed_channel: None,
+            media: r.media,
+            pending_approval: None,
+            remote_id: r.remote_id,
+            note_actions: Vec::new(),
+            reply_to_id: None,
+            task: None,
+          });
+          dirty = true;
+        }
+      }
+    }
+
+    if !new_messages.is_empty() {
+      chat.messages.extend(new_messages);
+      // 稳定排序：同时间戳保持原有相对顺序（服务端顺序/本地顺序不打乱）。
+      chat.messages.sort_by_key(|m| m.created_at_ms);
+    }
+    dirty
   }
 
   pub async fn refresh_lightweight_account_status(
@@ -1820,6 +2272,10 @@ impl SessionManager {
               true,
             )
             .await;
+          if key.provider_id.is_muse() {
+            // 本地刚发完一轮：清历史对账节流，下次打开原生单聊立即对账回填 remote_id。
+            Self::clear_muse_history_sync_throttle(&key.uuid);
+          }
           let has_desktop_actions =
             !crate::desktop_tools::parse_desktop_action_blocks(&final_reply_copy).is_empty();
           if let Some(dmeta) = dot_followup_meta {

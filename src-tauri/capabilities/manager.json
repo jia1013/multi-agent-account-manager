@@ -24,6 +24,7 @@
     "allow-start-cue-browser-login",
     "allow-import-cue-token-or-cookies",
     "allow-refresh-cue-account-status",
+    "allow-sync-muse-direct-history",
     "allow-sync-cue-agents",
     "allow-select-cue-agent",
     "allow-save-cue-custom-role",

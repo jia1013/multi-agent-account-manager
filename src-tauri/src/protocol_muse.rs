@@ -3589,6 +3589,522 @@ async fn finalize_muse_reply_media(
   state.reply_text = strip_muse_sandbox_markdown_placeholders(&state.reply_text);
 }
 
+/// 一条从服务端主聊天历史（GET /chat/history）解析出的消息。
+/// 仅用于原生单聊打开时的历史对账；解析全程防御式，结构对不上就跳过。
+#[derive(Debug, Clone)]
+pub struct MuseHistoryMessage {
+  /// 首选去重键：message_id 优先，其次 node_id，再次 id。
+  pub remote_id: Option<String>,
+  /// 同一事件上其它可用的 id（node_id/message_id/id），合并去重时一并比对，
+  /// 避免发送端记的 node_id 与历史端记的 message_id 对不上而重复导入。
+  pub alt_remote_ids: Vec<String>,
+  pub role: String,
+  pub content: String,
+  pub created_at_ms: Option<u64>,
+  pub media: Vec<GroupMediaAttachment>,
+}
+
+struct MuseHistoryParsed {
+  message: MuseHistoryMessage,
+  candidates: Vec<MuseMediaCandidate>,
+}
+
+/// 清洗原生发送时拼进 prompt 的上下文前缀，只保留用户原文。
+/// 匹配不上（含用户在网页端正常发送的原文）一律原样返回（仅 trim）。
+fn clean_muse_history_user_text(text: &str) -> String {
+  const HEADER: &str = "以下是同一会话中的近期上下文，请承接语境继续回复用户最新问题：";
+  if let Some(hpos) = text.find(HEADER) {
+    let rest = &text[hpos + HEADER.len()..];
+    // 标记取最后一次出现：上下文片段里可能引用到旧的同名标记，
+    // 真正的分隔符在最新问题之前；用户原文自身含该标记时会被截断，属已知边界。
+    for marker in ["\n\n用户最新问题：", "\n用户最新问题："] {
+      if let Some(mpos) = rest.rfind(marker) {
+        let cleaned = rest[mpos + marker.len()..].trim();
+        if !cleaned.is_empty() {
+          return cleaned.to_string();
+        }
+      }
+    }
+  }
+  text.trim().to_string()
+}
+
+fn history_text_from_value(v: &Value, depth: u8) -> Option<String> {
+  if depth > 4 {
+    return None;
+  }
+  match v {
+    Value::String(s) => {
+      let t = s.trim();
+      if t.is_empty() {
+        None
+      } else {
+        Some(t.to_string())
+      }
+    }
+    Value::Array(items) => {
+      let mut parts: Vec<String> = Vec::new();
+      for item in items {
+        let block_type = item
+          .get("type")
+          .and_then(|t| t.as_str())
+          .unwrap_or("")
+          .trim()
+          .to_ascii_lowercase();
+        // 只收文本块；图片/文件块走媒体候选，不把其元数据拼进正文。
+        if !block_type.is_empty()
+          && !matches!(block_type.as_str(), "text" | "input_text" | "output_text")
+        {
+          continue;
+        }
+        if let Some(t) = item
+          .get("text")
+          .and_then(|x| history_text_from_value(x, depth + 1))
+          .or_else(|| {
+            item
+              .get("content")
+              .and_then(|x| history_text_from_value(x, depth + 1))
+          })
+        {
+          parts.push(t);
+        }
+      }
+      if parts.is_empty() {
+        None
+      } else {
+        Some(parts.join("\n"))
+      }
+    }
+    Value::Object(_) => ["display_text", "displayText", "text", "content"]
+      .iter()
+      .find_map(|k| v.get(k).and_then(|x| history_text_from_value(x, depth + 1))),
+    _ => None,
+  }
+}
+
+fn history_entry_text(entry: &Value, payload: &Value) -> Option<String> {
+  // display_text 是网页端实际展示文本，优先于可能带拼接前缀的 content。
+  for container in [payload, entry] {
+    for key in ["display_text", "displayText", "content", "text", "items", "message"] {
+      if let Some(t) = container
+        .get(key)
+        .and_then(|v| history_text_from_value(v, 0))
+      {
+        return Some(t);
+      }
+    }
+  }
+  None
+}
+
+fn history_entry_ids(entry: &Value, payload: &Value) -> Vec<String> {
+  let mut ids: Vec<String> = Vec::new();
+  for key in ["message_id", "node_id", "id"] {
+    for container in [payload, entry] {
+      if let Some(s) = container
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        if !ids.iter().any(|x| x == s) {
+          ids.push(s.to_string());
+        }
+      }
+    }
+  }
+  ids
+}
+
+fn history_epoch_ms_from_number(n: f64) -> Option<u64> {
+  if !n.is_finite() || n <= 0.0 {
+    return None;
+  }
+  if n >= 1_000_000_000_000.0 {
+    // 毫秒
+    Some(n as u64)
+  } else if n >= 1_000_000_000.0 {
+    // 秒
+    Some((n * 1000.0) as u64)
+  } else {
+    None
+  }
+}
+
+fn history_epoch_ms_from_iso(raw: &str) -> Option<u64> {
+  let s = raw.trim();
+  let bytes = s.as_bytes();
+  if bytes.len() < 19 {
+    return None;
+  }
+  let num = |from: usize, len: usize| -> Option<i64> {
+    s.get(from..from + len)?.parse::<i64>().ok()
+  };
+  let year = num(0, 4)?;
+  if bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+    return None;
+  }
+  let month = num(5, 2)?;
+  let day = num(8, 2)?;
+  if !matches!(bytes.get(10), Some(b'T') | Some(b' ') | Some(b't')) {
+    return None;
+  }
+  let hour = num(11, 2)?;
+  if bytes.get(13) != Some(&b':') || bytes.get(16) != Some(&b':') {
+    return None;
+  }
+  let minute = num(14, 2)?;
+  let second = num(17, 2)?;
+  if !(1..=12).contains(&month)
+    || !(1..=31).contains(&day)
+    || hour > 23
+    || minute > 59
+    || second > 60
+  {
+    return None;
+  }
+  let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+  let days_in_month = match month {
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+    4 | 6 | 9 | 11 => 30,
+    2 => {
+      if leap {
+        29
+      } else {
+        28
+      }
+    }
+    _ => return None,
+  };
+  if day > days_in_month {
+    return None;
+  }
+  let mut idx = 19usize;
+  let mut millis: i64 = 0;
+  if bytes.get(idx) == Some(&b'.') {
+    let start = idx + 1;
+    let mut end = start;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+      end += 1;
+    }
+    if end == start {
+      return None;
+    }
+    let frac = &s[start..end];
+    let take: String = frac.chars().take(3).collect();
+    millis = take.parse::<i64>().ok()? * 10i64.pow((3 - take.len()) as u32);
+    idx = end;
+  }
+  let mut offset_secs: i64 = 0;
+  match bytes.get(idx) {
+    None => {}
+    Some(b'Z') | Some(b'z') => {
+      if idx + 1 != bytes.len() {
+        return None;
+      }
+    }
+    Some(sign @ (b'+' | b'-')) => {
+      let rest = &s[idx + 1..];
+      let (oh, om) = if let Some((h, m)) = rest.split_once(':') {
+        (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
+      } else if rest.len() == 4 {
+        (
+          rest.get(0..2)?.parse::<i64>().ok()?,
+          rest.get(2..4)?.parse::<i64>().ok()?,
+        )
+      } else if rest.len() == 2 {
+        (rest.parse::<i64>().ok()?, 0)
+      } else {
+        return None;
+      };
+      if oh > 23 || om > 59 {
+        return None;
+      }
+      offset_secs = oh * 3600 + om * 60;
+      if *sign == b'-' {
+        offset_secs = -offset_secs;
+      }
+    }
+    _ => return None,
+  }
+  // days-from-civil（Howard Hinnant 算法），避免引入日期库依赖。
+  let y_adj = if month <= 2 { year - 1 } else { year };
+  let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+  let yoe = y_adj - era * 400;
+  let mp = (month + 9) % 12;
+  let doy = (153 * mp + 2) / 5 + day - 1;
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  let days = era * 146_097 + doe - 719_468;
+  let epoch_ms =
+    ((days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs) * 1000) + millis;
+  if epoch_ms <= 0 {
+    None
+  } else {
+    Some(epoch_ms as u64)
+  }
+}
+
+fn history_entry_created_at_ms(entry: &Value, payload: &Value) -> Option<u64> {
+  for container in [entry, payload] {
+    for key in [
+      "created_at_ms",
+      "createdAtMs",
+      "created_at",
+      "createdAt",
+      "timestamp_ms",
+      "timestamp",
+      "sent_at",
+      "sentAt",
+      "ts",
+      "time",
+    ] {
+      let Some(v) = container.get(key) else {
+        continue;
+      };
+      if let Some(n) = v.as_f64() {
+        if let Some(ms) = history_epoch_ms_from_number(n) {
+          return Some(ms);
+        }
+      } else if let Some(s) = v.as_str() {
+        let t = s.trim();
+        if let Ok(n) = t.parse::<f64>() {
+          if let Some(ms) = history_epoch_ms_from_number(n) {
+            return Some(ms);
+          }
+        } else if let Some(ms) = history_epoch_ms_from_iso(t) {
+          return Some(ms);
+        }
+      }
+    }
+  }
+  None
+}
+
+fn parse_muse_history_messages(hist_val: &Value) -> Vec<MuseHistoryParsed> {
+  let root = hist_val.get("data").unwrap_or(hist_val);
+  let Some(entries) = root
+    .get("chat_events")
+    .or_else(|| root.get("messages"))
+    .or_else(|| root.get("items"))
+    .and_then(|v| v.as_array())
+    .or_else(|| hist_val.as_array())
+  else {
+    return Vec::new();
+  };
+
+  let mut out: Vec<MuseHistoryParsed> = Vec::new();
+  for entry in entries {
+    let payload = entry.get("payload").unwrap_or(entry);
+    if is_muse_subagent_event(entry, payload) {
+      continue;
+    }
+    let ev_type = entry
+      .get("event")
+      .or_else(|| entry.get("type"))
+      .or_else(|| payload.get("type"))
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_ascii_lowercase();
+    // 只收主聊天的 user/assistant 消息事件；delta/tool/approval 等过程事件跳过。
+    if ev_type.starts_with("delta.")
+      || ev_type.contains("tool")
+      || ev_type.contains("approval")
+      || ev_type.contains("subagent")
+    {
+      continue;
+    }
+    let role = match history_entry_role(entry).as_str() {
+      "user" | "human" => "user",
+      "assistant" | "ai" | "model" => "assistant",
+      _ => continue,
+    };
+    // 有显式 role 字段时以 role 为准（事件名可能是 message.created 之类变体）；
+    // 没有显式 role 时只认 message.user/message.assistant 形态，避免过程事件混入。
+    let has_explicit_role = [entry, payload].iter().any(|c| {
+      c.get("role")
+        .and_then(|v| v.as_str())
+        .is_some_and(|r| {
+          matches!(
+            r.trim().to_ascii_lowercase().as_str(),
+            "user" | "human" | "assistant" | "ai" | "model"
+          )
+        })
+    });
+    if !has_explicit_role
+      && !ev_type.is_empty()
+      && ev_type != "message"
+      && !ev_type.ends_with(".user")
+      && !ev_type.ends_with(".assistant")
+      && ev_type != "user"
+      && ev_type != "assistant"
+    {
+      continue;
+    }
+
+    let raw_text = history_entry_text(entry, payload).unwrap_or_default();
+    let mut candidates = collect_muse_media_candidates(entry);
+    if !raw_text.is_empty() {
+      let mut seen: HashMap<String, usize> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.dedup_key.clone(), i))
+        .collect();
+      for cand in collect_markdown_relative_daemon_images(&raw_text) {
+        push_or_update_muse_candidate(&mut candidates, &mut seen, cand);
+      }
+      for cand in collect_muse_bracket_media_tags(&raw_text) {
+        push_or_update_muse_candidate(&mut candidates, &mut seen, cand);
+      }
+    }
+    let content = if role == "user" {
+      clean_muse_history_user_text(&raw_text)
+    } else {
+      strip_muse_sandbox_markdown_placeholders(&raw_text)
+    };
+    if content.trim().is_empty() && candidates.is_empty() {
+      continue;
+    }
+
+    let mut ids = history_entry_ids(entry, payload);
+    let remote_id = if ids.is_empty() {
+      None
+    } else {
+      Some(ids.remove(0))
+    };
+    let parsed = MuseHistoryParsed {
+      message: MuseHistoryMessage {
+        remote_id,
+        alt_remote_ids: ids,
+        role: role.to_string(),
+        content,
+        created_at_ms: history_entry_created_at_ms(entry, payload),
+        media: Vec::new(),
+      },
+      candidates,
+    };
+    // 同一事件在历史里重复出现时保留靠后的一份（内容通常更完整）。
+    if let Some(rid) = parsed.message.remote_id.clone() {
+      if let Some(pos) = out
+        .iter()
+        .position(|p| p.message.remote_id.as_deref() == Some(rid.as_str()))
+      {
+        out.remove(pos);
+      }
+    }
+    out.push(parsed);
+  }
+  out
+}
+
+/// 拉取服务端主聊天最近历史并解析为消息。任何失败（无 Cookie、连接失败、
+/// 非 2xx、结构变化）都返回 None，调用方静默跳过，绝不影响打开聊天与发送。
+/// limit 上限未知：先按请求值拉，失败再退回已验证可用的 15。
+/// `skip_media_remote_ids` 中的消息不再重复下载媒体（本地已有附件）。
+pub async fn fetch_muse_history_messages(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  limit: u32,
+  skip_media_remote_ids: &HashSet<String>,
+) -> Option<Vec<MuseHistoryMessage>> {
+  if cookie_header.trim().is_empty() {
+    return None;
+  }
+  let client = build_protocol_http_client(proxy_url, 30).ok()?;
+  let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(c) => c,
+    _ => return None,
+  };
+
+  let wanted = limit.clamp(1, 50);
+  let mut attempts = vec![wanted];
+  if wanted != 15 {
+    attempts.push(15);
+  }
+  let mut parsed: Option<Vec<MuseHistoryParsed>> = None;
+  for n in attempts {
+    let path = format!("/chat/history?limit={n}");
+    match conn
+      .unary_json(SERVICE_DAEMON, "GET", &path, &[], Duration::from_secs(10))
+      .await
+    {
+      Ok((st, val)) if (200..300).contains(&st) => {
+        parsed = Some(parse_muse_history_messages(&val));
+        break;
+      }
+      Ok((st, _)) => {
+        eprintln!("[muse-history] /chat/history?limit={n} HTTP {st}");
+      }
+      Err(err) => {
+        eprintln!("[muse-history] /chat/history?limit={n} err: {err}");
+      }
+    }
+  }
+  let mut parsed = parsed?;
+
+  // 媒体尽量还原为本地附件结构；总量封顶且优先最近的消息，
+  // 还原不了的只保留文本，不报错。
+  let mut media_budget = 8usize;
+  for item in parsed.iter_mut().rev() {
+    if media_budget == 0 {
+      break;
+    }
+    let already_local = item
+      .message
+      .remote_id
+      .as_deref()
+      .is_some_and(|id| skip_media_remote_ids.contains(id));
+    if already_local {
+      continue;
+    }
+    if !item.candidates.is_empty() {
+      let mut cands = std::mem::take(&mut item.candidates);
+      cands.truncate(media_budget);
+      let attempted = cands.len();
+      let mut state = MuseStreamState {
+        reply_text: String::new(),
+        media: Vec::new(),
+        seen_media_keys: HashSet::new(),
+        sent_node_id: String::new(),
+        seen_message_ids: HashSet::new(),
+        root_agent_id: None,
+        active_subagent_count: 0,
+        appended_msg_ids: HashSet::new(),
+        last_emit_at: Instant::now(),
+        last_emit_len: 0,
+        last_text_at: Instant::now(),
+        cur_msg_has_text: false,
+        need_paragraph_sep: false,
+        saw_message_done: false,
+        last_activity_code: String::new(),
+        chat_stream_ended: false,
+        last_meaningful_event_at: Instant::now(),
+        settle_deadline: None,
+        root_completed_bubbles: 0,
+        last_status_sig: None,
+        had_progress_event: false,
+      };
+      resolve_muse_media_candidates(&mut conn, proxy_url, cookie_header, cands, &mut state).await;
+      // 按尝试数扣预算，避免一串失效媒体逐个超时拖慢对账。
+      media_budget = media_budget.saturating_sub(attempted.max(state.media.len()));
+      item.message.media = state.media;
+    }
+    if media_budget > 0 {
+      for att in crate::protocol_client::extract_markdown_media(&item.message.content) {
+        if media_budget == 0 {
+          break;
+        }
+        if !item.message.media.iter().any(|m| m.url == att.url) {
+          item.message.media.push(att);
+          media_budget -= 1;
+        }
+      }
+    }
+  }
+
+  Some(parsed.into_iter().map(|p| p.message).collect())
+}
+
 struct MuseStreamState {
   reply_text: String,
   media: Vec<GroupMediaAttachment>,
@@ -5520,5 +6036,73 @@ mod tests {
     // Duplicate identical agent.status must NOT trigger status_sig_changed
     let same_sig = (Some("root".to_string()), "waiting_for_subagents".to_string(), 1);
     assert_eq!(state.last_status_sig.as_ref(), Some(&same_sig));
+  }
+
+  #[test]
+  fn history_parse_clean_prefix_and_defensive_shapes() {
+    // 原生发送拼入的上下文前缀只保留用户原文
+    let spliced = "以下是同一会话中的近期上下文，请承接语境继续回复用户最新问题：\n用户: 旧问题\n助手: 旧回答\n\n用户最新问题：新问题是什么？";
+    assert_eq!(clean_muse_history_user_text(spliced), "新问题是什么？");
+    // 前面还叠了笔记/桌面类前缀时同样能清洗
+    let wrapped = format!("[笔记索引]\n\n{spliced}");
+    assert_eq!(clean_muse_history_user_text(&wrapped), "新问题是什么？");
+    // 网页端原文原样保留
+    assert_eq!(clean_muse_history_user_text("  普通问题  "), "普通问题");
+    assert_eq!(
+      clean_muse_history_user_text("用户最新问题：这只是我写的一句话"),
+      "用户最新问题：这只是我写的一句话"
+    );
+
+    let hist = serde_json::json!({
+      "chat_events": [
+        { "event": "message.user", "payload": { "node_id": "n1", "content": spliced, "created_at": "2026-12-15T10:00:00Z" } },
+        { "event": "delta.text_append", "payload": { "role": "assistant", "content": "过程文本不应导入" } },
+        { "event": "tool.completed", "payload": { "role": "assistant", "content": "工具结果不应导入" } },
+        { "event": "message.assistant", "payload": { "message_id": "m1", "node_id": "n1", "display_text": "新回答", "created_at_ms": 1_765_000_000_000u64 } },
+        { "event": "message.user", "payload": { "message_id": "m2", "content": [{ "type": "text", "text": "看图" }, { "type": "image", "uri": "sandbox://workspace/up.png" }] } },
+        { "event": "message.assistant", "payload": { "message_id": "m3", "display_text": "", "resources": [{ "kind": "image", "uri": "sandbox://workspace/gen.png", "mime_type": "image/png" }] } },
+        { "event": "message.assistant", "stream_lane": "subagent", "payload": { "message_id": "m-sub", "display_text": "子代理文本不应导入" } },
+        { "event": "message.user", "payload": {} },
+        "garbage",
+        42
+      ]
+    });
+    let parsed = parse_muse_history_messages(&hist);
+    let msgs: Vec<&MuseHistoryMessage> = parsed.iter().map(|p| &p.message).collect();
+    assert_eq!(msgs.len(), 4);
+    assert_eq!(msgs[0].role, "user");
+    assert_eq!(msgs[0].content, "新问题是什么？");
+    assert_eq!(msgs[0].remote_id.as_deref(), Some("n1"));
+    assert_eq!(
+      msgs[0].created_at_ms,
+      history_epoch_ms_from_iso("2026-12-15T10:00:00Z")
+    );
+    assert_eq!(msgs[1].role, "assistant");
+    assert_eq!(msgs[1].content, "新回答");
+    // message_id 优先于与 user 共用的 node_id，node_id 留作 alt 去重键
+    assert_eq!(msgs[1].remote_id.as_deref(), Some("m1"));
+    assert_eq!(msgs[1].alt_remote_ids, vec!["n1".to_string()]);
+    assert_eq!(msgs[1].created_at_ms, Some(1_765_000_000_000));
+    assert_eq!(msgs[2].content, "看图");
+    assert!(!parsed[2].candidates.is_empty());
+    // 纯媒体 assistant 消息保留，靠媒体候选还原
+    assert_eq!(msgs[3].content, "");
+    assert!(!parsed[3].candidates.is_empty());
+
+    // 结构完全对不上时静默为空
+    assert!(parse_muse_history_messages(&serde_json::json!({})).is_empty());
+    assert!(parse_muse_history_messages(&serde_json::json!("nope")).is_empty());
+    assert!(parse_muse_history_messages(&serde_json::json!({ "data": { "chat_events": "x" } })).is_empty());
+
+    // 时间字段：秒/毫秒/ISO 带时区
+    assert_eq!(history_epoch_ms_from_number(1_765_000_000.0), Some(1_765_000_000_000));
+    assert_eq!(history_epoch_ms_from_number(1_765_000_000_000.0), Some(1_765_000_000_000));
+    assert_eq!(history_epoch_ms_from_number(123.0), None);
+    assert_eq!(
+      history_epoch_ms_from_iso("2026-12-15T18:00:00+08:00"),
+      history_epoch_ms_from_iso("2026-12-15T10:00:00Z")
+    );
+    assert_eq!(history_epoch_ms_from_iso("2026-13-40T10:00:00Z"), None);
+    assert_eq!(history_epoch_ms_from_iso("not-a-date"), None);
   }
 }

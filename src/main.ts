@@ -1394,6 +1394,17 @@ let harkStageBusy = false;
 let harkStageError = "";
 let directSearchOpen = false;
 let directSearchQuery = "";
+// Muse 原生单聊打开时对账服务端主聊天历史：前端 20 秒节流防渲染风暴，
+// 后端同样节流并静默失败；合并有变化时靠快照推送刷新，不阻塞打开聊天。
+const museHistorySyncAt = new Map<string, number>();
+function maybeSyncMuseDirectHistory(uuid: string): void {
+  const now = Date.now();
+  if (now - (museHistorySyncAt.get(uuid) ?? 0) < 20_000) return;
+  museHistorySyncAt.set(uuid, now);
+  invoke("sync_muse_direct_history", { uuid }).catch(() => {
+    museHistorySyncAt.delete(uuid);
+  });
+}
 let groupSearchOpen = false;
 let groupSearchQuery = "";
 const cueDirectDrafts: Record<string, string> = {};
@@ -18850,6 +18861,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const activeCueUuid = activeDirectTarget.uuid;
     const activeDirectPid = activeDirectTarget.providerId;
     const activeDraftKey = `${activeDirectPid}:${activeCueUuid}`;
+    if (activeDirectPid === "muse") {
+      maybeSyncMuseDirectHistory(activeCueUuid);
+    }
     const runCueStageAction = async (fn: () => Promise<void>) => {
       if (cueStageBusy) return;
       cueStageBusy = true;
