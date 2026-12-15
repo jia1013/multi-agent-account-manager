@@ -14634,3 +14634,131 @@ body.wx-col-resizing * {
   height: 32px;
   border-radius: 12px;
 }
+
+/* ===== Duo 审美清单 B：额度做主角 + 内屏竖向额度总览卡 =====
+   条宽 = 剩余%；剩余 <20 橙、<10 红，常态深蓝灰。 */
+.wx-quota-strip { margin-top: 2px; gap: 7px; }
+.wx-quota-bar { width: 46px; height: 4px; }
+.wx-quota-text { font-size: 11.5px; font-weight: 560; }
+.wx-quota-strip.rem-low .wx-quota-bar > i { background: #d97706; }
+.wx-quota-strip.rem-critical .wx-quota-bar > i { background: #dc2626; }
+.wx-quota-strip.rem-low .wx-quota-text { color: #b45309; font-weight: 650; }
+.wx-quota-strip.rem-critical .wx-quota-text { color: #dc2626; font-weight: 650; }
+:root[data-theme="dark"] .wx-quota-strip.rem-low .wx-quota-text { color: #fbbf24; }
+:root[data-theme="dark"] .wx-quota-strip.rem-critical .wx-quota-text { color: #f87171; }
+/* Hark 日/月层级放大 */
+.wx-quota-strip.quota-emphasis .wx-quota-bar { width: 56px; height: 5px; }
+.wx-quota-strip.quota-emphasis .wx-quota-text {
+  font-size: 12.5px;
+  font-weight: 680;
+  letter-spacing: 0.01em;
+}
+.wx-quota-strip.quota-emphasis .wx-quota-reset { font-size: 11px; }
+
+/* 额度总览卡：默认隐藏，仅内屏竖向 560–859 显示 */
+.quota-overview-card { display: none; }
+@media (min-width: 560px) and (max-width: 859px) and (orientation: portrait) {
+  .quota-overview-card {
+    display: block;
+    margin: 14px 10px 6px;
+    padding: 12px 14px 6px;
+    border-radius: 16px;
+    background: var(--lg-mob-card-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--lg-mob-card-shadow);
+  }
+  .quota-overview-head {
+    font-size: 13px;
+    font-weight: 680;
+    color: var(--wx-mob-text);
+    margin-bottom: 6px;
+  }
+  .quota-overview-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 0;
+    cursor: pointer;
+  }
+  .quota-overview-row + .quota-overview-row {
+    border-top: 1px solid var(--glass-inner-border);
+  }
+  .quota-overview-avatar {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+    border-radius: 50%;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: linear-gradient(135deg, #64748b, #475569);
+  }
+  .quota-overview-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
+  }
+  .quota-overview-meta { flex: 1; min-width: 0; }
+  .quota-overview-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .quota-overview-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 560;
+    color: var(--wx-mob-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .quota-overview-main {
+    flex-shrink: 0;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--select-text);
+  }
+  .quota-overview-main.is-low { color: #b45309; }
+  .quota-overview-main.is-critical { color: #dc2626; }
+  .quota-overview-main.is-muted {
+    color: var(--wx-mob-muted);
+    font-size: 12.5px;
+    font-weight: 550;
+  }
+  :root[data-theme="dark"] .quota-overview-main.is-low { color: #fbbf24; }
+  :root[data-theme="dark"] .quota-overview-main.is-critical { color: #f87171; }
+  .quota-overview-sub {
+    margin-top: 2px;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wx-mob-sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .quota-overview-bar {
+    display: block;
+    margin-top: 6px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.25);
+    overflow: hidden;
+  }
+  .quota-overview-bar > i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--select);
+  }
+  .quota-overview-bar.rem-low > i { background: #d97706; }
+  .quota-overview-bar.rem-critical > i { background: #dc2626; }
+}

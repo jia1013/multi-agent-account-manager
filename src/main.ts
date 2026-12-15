@@ -2925,6 +2925,46 @@ interface SidebarQuotaSummary {
   narrowText: string;
   resetText: string;
   title: string;
+  // 剩余额度口径：<20 橙、<10 红（quotaPercent 本身是剩余%，
+  // planUsedPercent/extraUsedPercent 是已用%，此处统一换算为剩余）
+  remTone: "normal" | "low" | "critical" | null;
+  emphasis: boolean;
+}
+
+function quotaRemainingPercent(acc: AccountRecord): number | null {
+  const d = acc.quotaDetail;
+  if (d) {
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+    const rems: number[] = [];
+    if (typeof d.planUsedPercent === "number") {
+      rems.push(Math.max(0, 100 - d.planUsedPercent));
+    }
+    if (extraIsCap && typeof d.extraUsedPercent === "number") {
+      rems.push(Math.max(0, 100 - d.extraUsedPercent));
+    }
+    if (rems.length > 0) {
+      // 主额度已耗尽且在用额外额度时，剩余以额外额度为准
+      if (
+        !extraIsCap &&
+        typeof d.planUsedPercent === "number" &&
+        d.planUsedPercent >= 100 &&
+        typeof d.extraUsedPercent === "number"
+      ) {
+        return Math.max(0, 100 - d.extraUsedPercent);
+      }
+      return Math.min(...rems);
+    }
+  }
+  return typeof acc.quotaPercent === "number"
+    ? Math.max(0, Math.min(100, acc.quotaPercent))
+    : null;
+}
+
+function quotaRemTone(remaining: number | null): "normal" | "low" | "critical" | null {
+  if (remaining === null) return null;
+  if (remaining < 10) return "critical";
+  if (remaining < 20) return "low";
+  return "normal";
 }
 
 function formatCompactSidebarReset(raw: string | null): string {
@@ -2959,12 +2999,17 @@ function buildSidebarQuotaSummary(
 
   const resetText = formatCompactSidebarReset(d?.planSubtext ?? null);
 
+  const remainingPct = quotaRemainingPercent(acc);
+  const remTone = quotaRemTone(remainingPct);
+
   if (tone === "limited") {
     const limitedLabel =
       quotaState.label && quotaState.label !== t("用尽") ? quotaState.label : t("已限额");
     return {
       tone: "limited",
-      barPct: 100,
+      remTone: "critical",
+      emphasis: false,
+      barPct: 0,
       wideText: limitedLabel,
       narrowText: t("已限额"),
       resetText,
@@ -2977,14 +3022,14 @@ function buildSidebarQuotaSummary(
     if (extraIsCap) {
       const primaryPct =
         typeof d.planUsedPercent === "number"
-          ? Math.max(0, Math.min(100, d.planUsedPercent))
+          ? Math.max(0, 100 - Math.min(100, d.planUsedPercent))
           : null;
       const secondaryPct =
         typeof d.extraUsedPercent === "number"
-          ? Math.max(0, Math.min(100, d.extraUsedPercent))
+          ? Math.max(0, 100 - Math.min(100, d.extraUsedPercent))
           : null;
-      const primaryKey = /5小时|5h/i.test(d.planLabel) ? "5h {0}%" : "日 {0}%";
-      const secondaryKey = /周|weekly/i.test(d.extraLabel || "") ? "周 {0}%" : "月 {0}%";
+      const primaryKey = /5小时|5h/i.test(d.planLabel) ? "5h余 {0}%" : "日余 {0}%";
+      const secondaryKey = /周|weekly/i.test(d.extraLabel || "") ? "周余 {0}%" : "月余 {0}%";
       const parts: string[] = [];
       if (primaryPct !== null) parts.push(t(primaryKey, primaryPct));
       if (secondaryPct !== null) parts.push(t(secondaryKey, secondaryPct));
@@ -2993,7 +3038,9 @@ function buildSidebarQuotaSummary(
       const narrowText = primaryPct !== null ? t(primaryKey, primaryPct) : fallback;
       return {
         tone,
-        barPct: primaryPct,
+        remTone,
+        emphasis: true,
+        barPct: remainingPct,
         wideText,
         narrowText,
         resetText,
@@ -3005,13 +3052,15 @@ function buildSidebarQuotaSummary(
       const shortExtra = formatShortExtraText(d, quotaState.extraDepleted) || t("用额外");
       const extraPct =
         typeof d.extraUsedPercent === "number"
-          ? Math.max(0, Math.min(100, d.extraUsedPercent))
+          ? Math.max(0, 100 - Math.min(100, d.extraUsedPercent))
           : null;
       return {
         tone: "extra",
-        barPct: extraPct ?? 100,
+        remTone,
+        emphasis: false,
+        barPct: extraPct ?? 0,
         wideText: shortExtra,
-        narrowText: extraPct !== null ? t("额外 {0}%", extraPct) : t("用额外"),
+        narrowText: extraPct !== null ? t("额外余 {0}%", extraPct) : t("用额外"),
         resetText: formatCompactSidebarReset(d.extraSubtext ?? d.planSubtext ?? null),
         title:
           [
@@ -3023,17 +3072,19 @@ function buildSidebarQuotaSummary(
     }
 
     if (typeof d.planUsedPercent === "number") {
-      const usedPct = Math.max(0, Math.min(100, d.planUsedPercent));
+      const remPct = Math.max(0, 100 - Math.min(100, d.planUsedPercent));
       const hasUsableExtra =
         Boolean(d.extraLabel || d.extraValue || d.extraUsedPercent !== null) &&
         !quotaState.extraDepleted;
-      const baseText = t("已用 {0}%", usedPct);
+      const baseText = t("剩余 {0}%", remPct);
       const wideText = hasUsableExtra ? `${baseText} · ${t("+额外")}` : baseText;
       return {
         tone,
-        barPct: usedPct,
+        remTone,
+        emphasis: false,
+        barPct: remPct,
         wideText,
-        narrowText: `${usedPct}%`,
+        narrowText: `${remPct}%`,
         resetText,
         title: [acc.quotaText ? tBackend(acc.quotaText) : wideText, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
       };
@@ -3046,6 +3097,8 @@ function buildSidebarQuotaSummary(
         : null;
     return {
       tone,
+      remTone,
+      emphasis: false,
       barPct: pct,
       wideText: parsedMain,
       narrowText: parsedMain,
@@ -3058,15 +3111,16 @@ function buildSidebarQuotaSummary(
     typeof acc.quotaPercent === "number"
       ? Math.max(0, Math.min(100, acc.quotaPercent))
       : null;
-  const usedBar = remPct !== null ? Math.max(0, Math.min(100, 100 - remPct)) : null;
   const text =
-    (acc.quotaText ? tBackend(acc.quotaText.trim()) : "") || (usedBar !== null ? t("已用 {0}%", usedBar) : "");
+    (acc.quotaText ? tBackend(acc.quotaText.trim()) : "") || (remPct !== null ? t("剩余 {0}%", remPct) : "");
   if (!text) return null;
   return {
     tone,
-    barPct: usedBar,
+    remTone,
+    emphasis: false,
+    barPct: remPct,
     wideText: text,
-    narrowText: usedBar !== null ? `${usedBar}%` : text,
+    narrowText: remPct !== null ? `${remPct}%` : text,
     resetText: "",
     title: text,
   };
@@ -3082,7 +3136,7 @@ function renderSidebarQuotaStrip(acc: AccountRecord, summary: SidebarQuotaSummar
     ? `<span class="wx-quota-reset">${escapeHtml(summary.resetText)}</span>`
     : "";
   return `
-    <div class="wx-quota-strip ${summary.tone}" data-quota-hover-provider="${escapeHtml(acc.providerId)}" data-quota-hover-uuid="${escapeHtml(acc.uuid)}">
+    <div class="wx-quota-strip ${summary.tone}${summary.remTone ? ` rem-${summary.remTone}` : ""}${summary.emphasis ? " quota-emphasis" : ""}" data-quota-hover-provider="${escapeHtml(acc.providerId)}" data-quota-hover-uuid="${escapeHtml(acc.uuid)}">
       ${barHtml}
       <span class="wx-quota-text wx-quota-text-wide">${escapeHtml(summary.wideText)}</span>
       <span class="wx-quota-text wx-quota-text-narrow">${escapeHtml(summary.narrowText)}</span>
@@ -9683,6 +9737,125 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
   `;
 }
 
+
+// 内屏竖向（560–859）列表下方额度总览：接真实 quotaDetail/quotaPercent，
+// 无数据账号（API/CLI、自定义站点、未同步）显示暂无，严禁编造。
+// 外屏与横向由 CSS 隐藏（横向左列已有筛选胶囊）。
+function renderMobileQuotaOverview(state: ManagerSnapshot): string {
+  const providerMap = new Map(state.providers.map((p) => [p.id, p]));
+  const rows: string[] = [];
+
+  for (const acc of state.accounts) {
+    const prov = providerMap.get(acc.providerId);
+    if (prov && !prov.enabled) continue;
+    const presence = resolveAccountPresence(state, acc);
+    const d = acc.quotaDetail;
+    const remaining = quotaRemainingPercent(acc);
+    const remTone = quotaRemTone(remaining);
+    const av = resolveAccountAvatarUrl(acc);
+    const avatarHtml = av
+      ? `<span class="quota-overview-avatar"><img src="${escapeHtml(av)}" alt="" draggable="false" /></span>`
+      : `<span class="quota-overview-avatar" style="${avatarGradientStyle(`${acc.providerId}:${acc.uuid}`)}">${escapeHtml(computeAvatarText(acc))}</span>`;
+
+    let mainText: string;
+    let mainCls = "";
+    const subLines: string[] = [];
+    if (presence.state === "offline") {
+      mainText = presence.label;
+      mainCls = "is-muted";
+      subLines.push(t("登录态失效，额度未知"));
+    } else if (d && /无限|UNLIMITED/i.test(d.planValue) && d.planUsedPercent === null) {
+      mainText = t("无限");
+      subLines.push([tBackend(d.planLabel), d.planSubtext ? formatShortResetText(d.planSubtext) : ""].filter(Boolean).join(" · "));
+    } else if (remaining !== null) {
+      mainText = t("剩余 {0}%", remaining);
+      mainCls = remTone === "critical" ? "is-critical" : remTone === "low" ? "is-low" : "";
+      if (d) {
+        const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+        const planRem =
+          typeof d.planUsedPercent === "number" ? Math.max(0, 100 - d.planUsedPercent) : null;
+        subLines.push(
+          [
+            tBackend(d.planLabel),
+            planRem !== null && extraIsCap ? t("余 {0}%", planRem) : "",
+            d.planSubtext ? formatShortResetText(d.planSubtext) : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        );
+        if (d.extraLabel || d.extraValue) {
+          const extraRem =
+            typeof d.extraUsedPercent === "number" ? Math.max(0, 100 - d.extraUsedPercent) : null;
+          subLines.push(
+            [
+              tBackend(d.extraLabel || ""),
+              extraIsCap && extraRem !== null
+                ? t("余 {0}%", extraRem)
+                : d.extraValue
+                  ? tBackend(splitQuotaValue(d.extraValue).main)
+                  : "",
+              d.extraSubtext ? formatShortResetText(d.extraSubtext) : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          );
+        }
+      } else if (acc.quotaText) {
+        subLines.push(tBackend(acc.quotaText));
+      }
+    } else if (acc.quotaText && acc.quotaText.trim()) {
+      mainText = tBackend(acc.quotaText.trim());
+      if (d?.planSubtext) subLines.push(formatShortResetText(d.planSubtext));
+    } else {
+      mainText = t("暂无数据");
+      mainCls = "is-muted";
+    }
+
+    const barHtml =
+      remaining !== null && presence.state !== "offline"
+        ? `<span class="quota-overview-bar${remTone ? ` rem-${remTone}` : ""}"><i style="width:${remaining}%"></i></span>`
+        : "";
+    rows.push(`
+      <div class="quota-overview-row" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
+        ${avatarHtml}
+        <div class="quota-overview-meta">
+          <div class="quota-overview-top">
+            <span class="quota-overview-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
+            <span class="quota-overview-main ${mainCls}">${escapeHtml(mainText)}</span>
+          </div>
+          ${subLines.filter(Boolean).map((line) => `<div class="quota-overview-sub">${escapeHtml(line)}</div>`).join("")}
+          ${barHtml}
+        </div>
+      </div>
+    `);
+  }
+
+  for (const ext of state.externalAgents ?? []) {
+    rows.push(`
+      <div class="quota-overview-row" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
+        <span class="quota-overview-avatar" style="${avatarGradientStyle(`ext:${ext.id}`)}">${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
+        <div class="quota-overview-meta">
+          <div class="quota-overview-top">
+            <span class="quota-overview-name">${escapeHtml(ext.name)}</span>
+            <span class="wx-brand-tag">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
+            <span class="quota-overview-main is-muted">${tHtml("暂无数据")}</span>
+          </div>
+          <div class="quota-overview-sub">${escapeHtml(ext.kind === "openai_api" ? ext.model || t("OpenAI API 直连") : t("本地 CLI 直连"))}</div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (rows.length === 0) return "";
+  return `
+    <section class="quota-overview-card" aria-label="${tHtml("额度总览")}">
+      <div class="quota-overview-head">${tHtml("额度总览")}</div>
+      ${rows.join("")}
+    </section>
+  `;
+}
+
 function renderMobileMessagesTab(state: ManagerSnapshot): string {
   const conflictsHtml = renderConflictsHtml(state);
   const q = mobileMessagesQuery.trim().toLowerCase();
@@ -10005,7 +10178,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>` : ""}
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
-    <div class="mobile-im-scroll">${bodyHtml}</div>
+    <div class="mobile-im-scroll">${bodyHtml}${!q && effectiveFilter === "all" ? renderMobileQuotaOverview(state) : ""}</div>
   `;
 }
 
