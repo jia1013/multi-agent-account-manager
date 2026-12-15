@@ -1,0 +1,54 @@
+version: 2.1
+
+jobs:
+  build-ios:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    environment:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    steps:
+      - checkout
+      - run:
+          name: Xcode 版本确认
+          command: |
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+      - run:
+          name: Node 与 Go
+          command: |
+            node -v || (brew install node@22 && brew link --overwrite --force node@22)
+            node -v
+            go version || brew install go
+            go version
+      - run:
+          name: Rust
+          command: |
+            if ! command -v cargo >/dev/null 2>&1; then
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            fi
+            export PATH="$HOME/.cargo/bin:$PATH"
+            rustup target add aarch64-apple-ios
+            cargo --version
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: iOS CLI 依赖
+          command: |
+            for pkg in xcodegen libimobiledevice cocoapods; do
+              brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+            done
+      - run:
+          name: 前端依赖
+          command: npm ci
+      - run:
+          name: 构建未签名 IPA
+          command: bash scripts/build-ios-ipa.sh
+      - store_artifacts:
+          path: src-tauri/target/ios/account-manager-ios-unsigned.ipa
+          destination: ios-unsigned-ipa
+
+workflows:
+  ios-build:
+    jobs:
+      - build-ios
