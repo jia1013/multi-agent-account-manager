@@ -13576,7 +13576,8 @@ function render(): void {
 
   bindEvents(snapshot, provider);
   syncDuoSessionHidden();
-  attachDuoRailSlide();
+  transplantDuoCapsule();
+  attachDuoCapsules();
   attachMobileRowTap();
   syncDuoNativeRail();
   // tab / 姿态切换约 200ms 淡入位移（CSS 负责 reduced-motion 关闭）
@@ -13656,7 +13657,8 @@ function render(): void {
         }
       );
     }
-    attachLiquidLens(
+    // Duo 胶囊形态用自有透镜 + 实时划选，不叠上游 lens（其松手才选）
+    if (!duoRailMode) attachLiquidLens(
       document.querySelector<HTMLElement>(".wx-chat-filter-bar.is-mobile"),
       "mobile-filter-pills",
       {
@@ -14142,59 +14144,313 @@ function bindGroupMessageRegionEvents(
   });
 }
 
-// Duo CSS rail 划选：按住上下滑高亮跟随、松手落点切换；点按走原 click。
-// 只改 class 不重渲染，避免卡顿；滑动态抑制随后的合成 click 防双触发。
-let duoRailSuppressClickUntil = 0;
-function attachDuoRailSlide(): void {
-  const nav = document.querySelector<HTMLElement>(".wx-mobile .mobile-bottom-nav");
-  if (!nav) return;
-  const duoMode =
-    document.documentElement.dataset.duoRail === "1" || window.innerWidth >= 560;
-  if (!duoMode) return;
-  nav.addEventListener("click", (ev) => {
-    if (Date.now() < duoRailSuppressClickUntil) {
-      ev.preventDefault();
-      ev.stopPropagation();
+// Duo 胶囊实时划选（侧边 rail + 底部筛选共用，仿微信）：
+// 手指滑到新项当场切换画面/过滤列表，不等松手；透镜跟手平滑移动，
+// 当前项图标/文字放大变色，跨项震动；点按仍走原 click。
+// 防重渲染吞手势：手势监听挂 window（模块级状态），切换触发的
+// render() 把胶囊节点移植到新 DOM（同一节点保住 pointer capture
+// 与透镜），子项换成新渲染的（带新 click 处理器），手势不断。
+type DuoSlideKind = "rail" | "filter";
+interface DuoSlideState {
+  kind: DuoSlideKind;
+  pointerId: number;
+  container: HTMLElement;
+  startX: number;
+  startY: number;
+  sliding: boolean;
+  currentValue: string;
+}
+let duoSlide: DuoSlideState | null = null;
+let duoSlideSuppressClickUntil = 0;
+let duoSlideGlobalBound = false;
+// 透镜上一帧位置（容器坐标）：render 换新节点后从旧位置弹簧落到新项
+const duoLensPrev: Partial<Record<DuoSlideKind, { x: number; y: number; w: number; h: number }>> = {};
+
+function isDuoCapsuleMode(): boolean {
+  return document.documentElement.dataset.duoRail === "1" || window.innerWidth >= 560;
+}
+
+function duoCapsuleSelector(kind: DuoSlideKind): string {
+  return kind === "rail"
+    ? ".wx-mobile .mobile-bottom-nav"
+    : ".wx-mobile .wx-chat-filter-bar.is-mobile";
+}
+
+function duoSlideItems(container: HTMLElement, kind: DuoSlideKind): HTMLElement[] {
+  // 返回钮只点按不划选；筛选齿轮不在 pill 之列，天然排除
+  const selector =
+    kind === "rail"
+      ? ".mobile-nav-item[data-mobile-tab]"
+      : ".wx-chat-filter-pill[data-chat-filter]:not([disabled])";
+  return Array.from(container.querySelectorAll<HTMLElement>(selector));
+}
+
+function duoSlideValue(el: HTMLElement, kind: DuoSlideKind): string {
+  return (kind === "rail" ? el.dataset.mobileTab : el.dataset.chatFilter) ?? "";
+}
+
+function ensureDuoLens(container: HTMLElement): HTMLElement {
+  let lens = container.querySelector<HTMLElement>(":scope > .duo-lens");
+  if (!lens) {
+    lens = document.createElement("div");
+    lens.className = "duo-lens";
+    lens.setAttribute("aria-hidden", "true");
+    container.prepend(lens);
+  }
+  return lens;
+}
+
+// 透镜定位：中心跟手指（钳在首/末项中心之间），尺寸取当前项，
+// 滑动中微放大；邻近项图标/文字按距离放大，当前项变色。
+function paintDuoLens(
+  container: HTMLElement,
+  kind: DuoSlideKind,
+  clientX: number,
+  clientY: number,
+  animate: boolean
+): void {
+  const items = duoSlideItems(container, kind);
+  if (items.length === 0) return;
+  const lens = ensureDuoLens(container);
+  const base = container.getBoundingClientRect();
+  const rects = items.map((el) => el.getBoundingClientRect());
+  const centers = rects.map((r) =>
+    kind === "rail" ? r.top + r.height / 2 : r.left + r.width / 2
+  );
+  const finger = kind === "rail" ? clientY : clientX;
+  const clamped = Math.max(centers[0], Math.min(centers[centers.length - 1], finger));
+  let nearest = 0;
+  let nearestDist = Infinity;
+  centers.forEach((c, i) => {
+    const d = Math.abs(c - clamped);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearest = i;
     }
-  }, true);
-  nav.addEventListener("pointerdown", (ev) => {
-    const items = Array.from(nav.querySelectorAll<HTMLElement>(".mobile-nav-item"));
-    if (items.length === 0) return;
-    const startY = ev.clientY;
-    let sliding = false;
-    let current: HTMLElement | null = null;
-    const pick = (y: number): HTMLElement | null => {
-      for (const it of items) {
-        const r = it.getBoundingClientRect();
-        if (y >= r.top && y <= r.bottom) return it;
+  });
+  const target = rects[nearest];
+  lens.style.width = `${target.width}px`;
+  lens.style.height = `${target.height}px`;
+  const cx = kind === "rail" ? target.left + target.width / 2 : clamped;
+  const cy = kind === "rail" ? clamped : target.top + target.height / 2;
+  const scale = duoSlide?.sliding && duoSlide.container === container ? 1.07 : 1;
+  lens.style.transition = animate
+    ? "transform 300ms cubic-bezier(0.2, 1.35, 0.3, 1), width 200ms ease, height 200ms ease"
+    : "none";
+  const lx = cx - base.left - container.clientLeft - target.width / 2;
+  const ly = cy - base.top - container.clientTop - target.height / 2;
+  lens.style.transform = `translate3d(${lx}px, ${ly}px, 0) scale(${scale})`;
+  duoLensPrev[kind] = { x: lx, y: ly, w: target.width, h: target.height };
+  items.forEach((el, i) => {
+    const span = Math.max(28, kind === "rail" ? rects[i].height : rects[i].width);
+    const ratio = Math.max(0, 1 - Math.abs(clamped - centers[i]) / span);
+    const inner =
+      el.querySelector<HTMLElement>(".mobile-nav-icon") ??
+      el.querySelector<HTMLElement>(".mobile-nav-label") ??
+      el;
+    const label = el.querySelector<HTMLElement>(".mobile-nav-label");
+    const s = 1 + ratio * (inner === el ? 0.07 : 0.16);
+    inner.style.transform = s > 1.004 ? `scale(${s.toFixed(3)})` : "";
+    if (label && label !== inner) {
+      const ls = 1 + ratio * 0.1;
+      label.style.transform = ls > 1.004 ? `scale(${ls.toFixed(3)})` : "";
+    }
+    el.classList.toggle("duo-slide-current", i === nearest && Boolean(duoSlide?.sliding));
+  });
+}
+
+function settleDuoLens(container: HTMLElement, kind: DuoSlideKind, animate = true): void {
+  const items = duoSlideItems(container, kind);
+  const active =
+    items.find((el) => el.classList.contains("active")) ?? items[0];
+  if (!active) return;
+  const r = active.getBoundingClientRect();
+  paintDuoLens(container, kind, r.left + r.width / 2, r.top + r.height / 2, animate);
+  items.forEach((el) => el.classList.remove("duo-slide-current"));
+}
+
+// render() 全量换 DOM 时，把正在滑动的胶囊节点移植过去：
+// 节点本身（pointer capture + 透镜 + 滚动位置）保留，子项换新。
+function transplantDuoCapsule(): void {
+  if (!duoSlide?.sliding) return;
+  const preserved = duoSlide.container;
+  const fresh = document.querySelector<HTMLElement>(duoCapsuleSelector(duoSlide.kind));
+  if (!fresh || fresh === preserved) return;
+  const lens = preserved.querySelector<HTMLElement>(":scope > .duo-lens");
+  preserved.className = `${fresh.className} duo-sliding`;
+  delete preserved.dataset.lgLensAxis;
+  preserved.replaceChildren(...Array.from(fresh.childNodes));
+  if (lens) preserved.prepend(lens);
+  fresh.replaceWith(preserved);
+}
+
+function applyMobileTab(next: MobileTab): boolean {
+  if (mobileTab === next) return false;
+  mobileTab = next;
+  mobileQuickMenuOpen = false;
+  directHdrMenuOpen = false;
+  mobileGroupToolsOpen = false;
+  mobileGroupListOpen = true;
+  render();
+  return true;
+}
+
+function applyChatPlatformFilter(next: string): boolean {
+  if (!next || isUnsupportedProviderId(next, snapshot)) return false;
+  const isDesktop = Boolean(snapshot && !isMobilePlatform(snapshot.platform));
+  if (chatPlatformFilter === next && (!isDesktop || desktopTab === "chats")) {
+    return false;
+  }
+  saveScrollPosition();
+  const bar = document.querySelector<HTMLElement>(".wx-chat-filter-bar");
+  if (bar) lastChatFilterBarScrollLeft = bar.scrollLeft;
+  if (isDesktop) {
+    desktopTab = "chats";
+    desktopQuickMenuOpen = false;
+    syncDesktopOverlayActive();
+  }
+  setChatPlatformFilter(next);
+  scrollOffsets["desktop:chats"] = 0;
+  scrollOffsets["mobile:messages"] = 0;
+  render();
+  restoreScrollPosition();
+  return true;
+}
+
+function bindDuoSlideGlobalOnce(): void {
+  if (duoSlideGlobalBound) return;
+  duoSlideGlobalBound = true;
+  document.addEventListener(
+    "pointerdown",
+    (ev) => {
+      if (duoSlide || !ev.isPrimary || ev.button !== 0) return;
+      if (!isMobilePlatform(snapshot?.platform) || !isDuoCapsuleMode()) return;
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      // 齿轮/返回只点按，不进划选手势
+      if (target.closest("#chat-filter-config-btn, [data-duo-back]")) return;
+      const rail = target.closest<HTMLElement>(".wx-mobile .mobile-bottom-nav");
+      const filter = target.closest<HTMLElement>(".wx-mobile .wx-chat-filter-bar.is-mobile");
+      const container = rail ?? filter;
+      if (!container) return;
+      const kind: DuoSlideKind = rail ? "rail" : "filter";
+      const items = duoSlideItems(container, kind);
+      if (items.length === 0) return;
+      const active = items.find((el) => el.classList.contains("active")) ?? items[0];
+      duoSlide = {
+        kind,
+        pointerId: ev.pointerId,
+        container,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        sliding: false,
+        currentValue: duoSlideValue(active, kind),
+      };
+    },
+    true
+  );
+  window.addEventListener(
+    "pointermove",
+    (ev) => {
+      const slide = duoSlide;
+      if (!slide || ev.pointerId !== slide.pointerId) return;
+      const delta =
+        slide.kind === "rail" ? ev.clientY - slide.startY : ev.clientX - slide.startX;
+      if (!slide.sliding) {
+        if (Math.abs(delta) < 6) return;
+        slide.sliding = true;
+        slide.container.classList.add("duo-sliding");
+        try {
+          slide.container.setPointerCapture(ev.pointerId);
+        } catch {}
       }
-      return y < items[0].getBoundingClientRect().top ? items[0] : items[items.length - 1];
-    };
-    const onMove = (mv: PointerEvent) => {
-      if (!sliding && Math.abs(mv.clientY - startY) < 6) return;
-      sliding = true;
-      const target = pick(mv.clientY);
-      if (target !== current) {
-        current?.classList.remove("duo-slide-preview");
-        current = target;
-        current?.classList.add("duo-slide-preview");
-        try { navigator.vibrate?.(5); } catch {}
+      ev.preventDefault();
+      const items = duoSlideItems(slide.container, slide.kind);
+      if (items.length === 0) return;
+      const finger = slide.kind === "rail" ? ev.clientY : ev.clientX;
+      let nearest: HTMLElement | null = null;
+      let nearestDist = Infinity;
+      for (const el of items) {
+        const r = el.getBoundingClientRect();
+        const center = slide.kind === "rail" ? r.top + r.height / 2 : r.left + r.width / 2;
+        const d = Math.abs(center - finger);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearest = el;
+        }
       }
-    };
-    const onUp = (up: PointerEvent) => {
-      nav.removeEventListener("pointermove", onMove);
-      nav.removeEventListener("pointerup", onUp);
-      nav.removeEventListener("pointercancel", onUp);
-      const target = sliding ? pick(up.clientY) : null;
-      items.forEach((it) => it.classList.remove("duo-slide-preview"));
-      if (sliding && target) {
-        duoRailSuppressClickUntil = Date.now() + 400;
-        target.click();
+      if (!nearest) return;
+      const value = duoSlideValue(nearest, slide.kind);
+      if (value && value !== slide.currentValue) {
+        // 跨到新项立即切换（不等松手）；render 移植胶囊节点，手势不断。
+        // 先记 currentValue 再切换，防 render 期间重入重复触发。
+        slide.currentValue = value;
+        try {
+          navigator.vibrate?.(5);
+        } catch {}
+        if (slide.kind === "rail") {
+          applyMobileTab(value as MobileTab);
+        } else {
+          applyChatPlatformFilter(value);
+        }
       }
-    };
-    nav.addEventListener("pointermove", onMove);
-    nav.addEventListener("pointerup", onUp);
-    nav.addEventListener("pointercancel", onUp);
+      // 切换后子项已换新，透镜按手指位置重绘（跟手 + 放大当前项）
+      paintDuoLens(slide.container, slide.kind, ev.clientX, ev.clientY, false);
+    },
+    { passive: false }
+  );
+  const endSlide = (ev: PointerEvent) => {
+    const slide = duoSlide;
+    if (!slide || ev.pointerId !== slide.pointerId) return;
+    duoSlide = null;
+    if (!slide.sliding) return; // 点按：放行原 click
+    duoSlideSuppressClickUntil = Date.now() + 400;
+    slide.container.classList.remove("duo-sliding");
+    try {
+      if (slide.container.hasPointerCapture(ev.pointerId)) {
+        slide.container.releasePointerCapture(ev.pointerId);
+      }
+    } catch {}
+    settleDuoLens(slide.container, slide.kind, true);
+  };
+  window.addEventListener("pointerup", endSlide);
+  window.addEventListener("pointercancel", endSlide);
+  document.addEventListener(
+    "click",
+    (ev) => {
+      if (Date.now() >= duoSlideSuppressClickUntil) return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target?.closest(".wx-mobile .mobile-bottom-nav, .wx-mobile .wx-chat-filter-bar.is-mobile")
+      ) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    },
+    true
+  );
+}
+
+// 每次 render 后：给 Duo 胶囊装透镜并落到当前项；滑动中不落定（跟手）。
+function attachDuoCapsules(): void {
+  if (!isMobilePlatform(snapshot?.platform) || !isDuoCapsuleMode()) return;
+  bindDuoSlideGlobalOnce();
+  (["rail", "filter"] as DuoSlideKind[]).forEach((kind) => {
+    const container = document.querySelector<HTMLElement>(duoCapsuleSelector(kind));
+    if (!container) return;
+    const lens = ensureDuoLens(container);
+    if (duoSlide?.sliding && duoSlide.kind === kind) return;
+    const prev = duoLensPrev[kind];
+    if (prev) {
+      // 新节点先摆到上一帧位置，下一帧弹簧滑到当前项（点按切换也有滑动感）
+      lens.style.width = `${prev.w}px`;
+      lens.style.height = `${prev.h}px`;
+      lens.style.transition = "none";
+      lens.style.transform = `translate3d(${prev.x}px, ${prev.y}px, 0)`;
+      requestAnimationFrame(() => settleDuoLens(container, kind, true));
+    } else {
+      settleDuoLens(container, kind, false);
+    }
   });
 }
 
@@ -14374,13 +14630,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.mobileTab as MobileTab | undefined;
-      if (!next || mobileTab === next) return;
-      mobileTab = next;
-      mobileQuickMenuOpen = false;
-      directHdrMenuOpen = false;
-      mobileGroupToolsOpen = false;
-      mobileGroupListOpen = true;
-      render();
+      if (next) applyMobileTab(next);
     });
   });
 
@@ -14537,27 +14787,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-chat-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.chatFilter;
-      if (!next || isUnsupportedProviderId(next, snapshot)) return;
-      const isDesktop = Boolean(snapshot && !isMobilePlatform(snapshot.platform));
-      if (
-        chatPlatformFilter === next &&
-        (!isDesktop || desktopTab === "chats")
-      ) {
-        return;
-      }
-      saveScrollPosition();
-      const bar = btn.closest<HTMLElement>(".wx-chat-filter-bar");
-      if (bar) lastChatFilterBarScrollLeft = bar.scrollLeft;
-      if (isDesktop) {
-        desktopTab = "chats";
-        desktopQuickMenuOpen = false;
-        syncDesktopOverlayActive();
-      }
-      setChatPlatformFilter(next);
-      scrollOffsets["desktop:chats"] = 0;
-      scrollOffsets["mobile:messages"] = 0;
-      render();
-      restoreScrollPosition();
+      if (next) applyChatPlatformFilter(next);
     });
   });
 
@@ -22618,11 +22848,7 @@ async function bootstrap(): Promise<void> {
     const next = event.payload as MobileTab;
     if (next !== "messages" && next !== "contacts" && next !== "me") return;
     if (mobileTab === next && mobileGroupListOpen) return;
-    mobileTab = next;
-    mobileQuickMenuOpen = false;
-    mobileGroupToolsOpen = false;
-    mobileGroupListOpen = true;
-    render();
+    if (!applyMobileTab(next)) render();
   });
   await listen("duo-back-selected", () => {
     void handleDuoRailBack();

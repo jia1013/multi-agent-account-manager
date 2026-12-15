@@ -14972,3 +14972,166 @@ body.wx-col-resizing * {
     linear-gradient(to left, #141414 0, #141414 76px, transparent 76px),
     var(--app-bg-grad);
 }
+
+/* ===== Duo 第四轮：实时划选透镜 + 更透玻璃 + 额度换行 =====
+   透镜 .duo-lens 由 main.ts 跟手定位（transform），选中 pill 本身
+   透明，玻璃感全靠透镜：半透底 + 边缘高光描边 + 内阴影 + 微放大。
+   胶囊底更透（低不透明 + blur/saturate），透出底下内容。 */
+.wx-mobile .mobile-bottom-nav .duo-lens,
+.wx-mobile .wx-chat-filter-bar.is-mobile .duo-lens {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 999px;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.38) 55%,
+    rgba(255, 255, 255, 0.52) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -6px 12px rgba(255, 255, 255, 0.25),
+    inset 0 0 0 0.5px rgba(15, 23, 42, 0.05),
+    0 4px 14px rgba(31, 38, 90, 0.14);
+  will-change: transform;
+}
+:root[data-theme="dark"] .wx-mobile .mobile-bottom-nav .duo-lens,
+:root[data-theme="dark"] .wx-mobile .wx-chat-filter-bar.is-mobile .duo-lens {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.1) 55%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -6px 12px rgba(255, 255, 255, 0.06),
+    0 4px 14px rgba(0, 0, 0, 0.35);
+}
+@media (min-width: 560px) {
+  .wx-mobile .mobile-bottom-nav,
+  .wx-mobile .wx-chat-filter-bar.is-mobile {
+    background: color-mix(in srgb, var(--glass-surface) 62%, transparent);
+    border: 1px solid color-mix(in srgb, var(--glass-border) 80%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.55),
+      inset 0 -1px 0 rgba(15, 23, 42, 0.05),
+      0 10px 30px rgba(15, 23, 42, 0.13);
+    -webkit-backdrop-filter: blur(22px) saturate(190%);
+    backdrop-filter: blur(22px) saturate(190%);
+  }
+  :root[data-theme="dark"] .wx-mobile .mobile-bottom-nav,
+  :root[data-theme="dark"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+      0 10px 30px rgba(0, 0, 0, 0.42);
+  }
+  /* 透镜接管选中 pill：项本身透明，文字在透镜之上 */
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item,
+  .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill,
+  .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn {
+    position: relative;
+    z-index: 1;
+  }
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item.active,
+  .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+    background: transparent;
+    box-shadow: none;
+  }
+  .wx-mobile .wx-chat-filter-bar.is-mobile {
+    touch-action: none;
+  }
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  background: color-mix(in srgb, var(--glass-surface) 62%, transparent);
+  border: 1px solid color-mix(in srgb, var(--glass-border) 80%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.05),
+    0 10px 30px rgba(15, 23, 42, 0.13);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  backdrop-filter: blur(22px) saturate(190%);
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn {
+  position: relative;
+  z-index: 1;
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item.active,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  touch-action: none;
+}
+/* 划选当前项：变色 + 图标/文字放大（transform 由 JS 按距离写） */
+.wx-mobile .mobile-bottom-nav .mobile-nav-item.duo-slide-current,
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.duo-slide-current {
+  color: var(--select-text);
+  font-weight: 650;
+}
+.wx-mobile .mobile-nav-icon,
+.wx-mobile .mobile-nav-label {
+  transition: transform 90ms ease-out;
+  will-change: transform;
+}
+.wx-mobile .mobile-bottom-nav.duo-sliding .mobile-nav-icon,
+.wx-mobile .mobile-bottom-nav.duo-sliding .mobile-nav-label {
+  transition: none;
+}
+/* 进会话的 CSS rail 回退形态（原生悬浮胶囊不可用时）：深色玻璃，
+   透出底下深色会话带，文字转浅色可读，不再灰实心 */
+.wx-mobile.duo-session-open .mobile-bottom-nav {
+  background: rgba(28, 30, 36, 0.42);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 10px 30px rgba(0, 0, 0, 0.4);
+}
+.wx-mobile.duo-session-open .mobile-bottom-nav .mobile-nav-item {
+  color: rgba(255, 255, 255, 0.66);
+}
+.wx-mobile.duo-session-open .mobile-bottom-nav .mobile-nav-item.active,
+.wx-mobile.duo-session-open .mobile-bottom-nav .mobile-nav-item.duo-slide-current {
+  color: #ffffff;
+}
+.wx-mobile.duo-session-open .mobile-bottom-nav .duo-lens {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.16) 55%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -6px 12px rgba(255, 255, 255, 0.1),
+    0 4px 14px rgba(0, 0, 0, 0.4);
+}
+/* 横向左列窄：额度行允许换行，关键数字不截断（重置文案落第二行） */
+@media (min-width: 860px) {
+  .wx-mobile.duo-split .wx-quota-strip {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .wx-mobile.duo-split .wx-quota-text {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    flex: 1 1 auto;
+  }
+  .wx-mobile.duo-split .wx-quota-reset {
+    margin-left: 0;
+    max-width: none;
+    flex: 0 1 auto;
+  }
+}
