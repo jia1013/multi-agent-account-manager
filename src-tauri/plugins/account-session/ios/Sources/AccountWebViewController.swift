@@ -696,8 +696,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     guard let wv = mainWebView else { return }
     let width = view.bounds.width
     var zoom: CGFloat = 1.0
-    if isDarkSession, width > 500 {
-      zoom = min(2.25, max(1.0, width / 440.0))
+    // 审美平衡（第七轮）：外屏 466 也缩放（目标视口 360，约 1.3 倍，
+    // 内容列明显撑宽）；内屏目标视口放宽到 540、倍率封顶 1.35，
+    // 字号回到正常聊天 App 量级，不再 1.8–2.25 倍巨字。
+    // 横屏右栏框宽约 650，目标 520、封顶 1.45。
+    // 普通 iPhone（无 Duo 右安全区且宽 <560）不缩放。
+    let duoForm = width >= 560 || view.safeAreaInsets.right > 0
+    if isDarkSession, duoForm, width > 400 {
+      let target: CGFloat = width < 560 ? 360 : (width < 860 ? 540 : 520)
+      let cap: CGFloat = width < 560 ? 1.30 : (width < 860 ? 1.35 : 1.45)
+      zoom = min(cap, max(1.0, width / target))
       zoom = (zoom * 20).rounded() / 20
     }
     zoomGeneration += 1
