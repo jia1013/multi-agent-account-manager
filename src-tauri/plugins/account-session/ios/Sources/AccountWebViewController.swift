@@ -266,6 +266,14 @@ final class AccountSessionCoordinator {
     vc?.revealCommittedSession(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, title: title)
   }
 
+  /// Duo rail 返回 / 前端切换到非网页会话时关闭嵌入会话
+  func closeEmbeddedSessionFromRail() {
+    lock.lock()
+    let vc = controllerRef
+    lock.unlock()
+    vc?.closeFromRail()
+  }
+
   func invalidateAndClose(_ nextSeq: UInt64) -> AccountWebViewController? {
     lock.lock()
     defer { lock.unlock() }
@@ -453,6 +461,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var popupWebView: WKWebView?
   private var popupCommitted = false
   private var pendingDismiss = false
+  private(set) var isEmbeddedDuo = false
+  private var headerHeightConstraint: NSLayoutConstraint?
+  private var headerCenterYConstraints: [NSLayoutConstraint] = []
   private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?)] = [:]
 
   var currentMainWebView: WKWebView? { mainWebView }
@@ -480,9 +491,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     super.viewDidAppear(animated)
     if pendingDismiss {
       pendingDismiss = false
-      if presentingViewController != nil {
-        dismiss(animated: true)
-      }
+      removeFromHost()
     }
   }
 
@@ -494,10 +503,81 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   private func dismissSafely() {
-    if isBeingPresented || presentingViewController == nil {
+    if isEmbeddedDuo {
+      removeFromHost()
+    } else if isBeingPresented || presentingViewController == nil {
       pendingDismiss = true
     } else {
       dismiss(animated: true)
+    }
+  }
+
+  /// Duo 形态嵌入宿主：横向占右栏，竖向/外屏占安全区内全宽（右让 rail）。
+  func embedDuo(in hostVC: UIViewController) {
+    isEmbeddedDuo = true
+    hostVC.addChild(self)
+    hostVC.view.addSubview(view)
+    view.frame = Self.duoFrame(in: hostVC.view)
+    didMove(toParent: hostVC)
+    backButton.isHidden = true
+    DuoNativeRail.shared.refreshLayout()
+  }
+
+  func removeFromHost() {
+    if isEmbeddedDuo {
+      willMove(toParent: nil)
+      view.removeFromSuperview()
+      removeFromParent()
+      isEmbeddedDuo = false
+    } else if presentingViewController != nil {
+      dismiss(animated: true)
+    }
+  }
+
+  func closeFromRail() {
+    guard isEmbeddedDuo || presentingViewController != nil else { return }
+    if !popupContainer.isHidden {
+      closePopupWebView()
+      return
+    }
+    persistLegacyCookiesIfNeeded()
+    probeTimer?.invalidate()
+    probeTimer = nil
+    cancelAllDownloads()
+    let spec = currentSpec
+    AccountSessionCoordinator.shared.emitActivityClosed(spec: spec)
+    removeFromHost()
+  }
+
+  /// Duo 会话框：>=860 左列表 300 后起；右让 rail 带（64/56 + 20）；
+  /// 普通形态全屏。折叠/旋转时 viewWillLayoutSubviews 重算。
+  static func duoFrame(in hostView: UIView) -> CGRect {
+    let bounds = hostView.bounds
+    let safeRight = hostView.safeAreaInsets.right
+    let duoForm = bounds.width >= 560 || safeRight > 0
+    guard duoForm else { return bounds }
+    let railBand: CGFloat = bounds.width >= 560 ? 84 : 76
+    let x: CGFloat = bounds.width >= 860 ? 301 : 0
+    return CGRect(
+      x: x, y: 0,
+      width: max(0, bounds.width - x - railBand),
+      height: bounds.height
+    )
+  }
+
+  override func viewWillLayoutSubviews() {
+    super.viewWillLayoutSubviews()
+    if isEmbeddedDuo, let hostView = parent?.view {
+      let frame = Self.duoFrame(in: hostView)
+      if view.frame != frame {
+        view.frame = frame
+      }
+    }
+    // 顶部黑边消除：header 背景顶到上沿，内容区在安全区下
+    let topInset = view.safeAreaInsets.top
+    headerHeightConstraint?.constant = 46 + topInset
+    for constraint in headerCenterYConstraints {
+      constraint.constant = topInset / 2
     }
   }
 
@@ -516,7 +596,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   private func setupUI() {
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = .secondarySystemBackground
 
     headerView.backgroundColor = .secondarySystemBackground
     headerView.translatesAutoresizingMaskIntoConstraints = false
@@ -574,11 +654,18 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     popupWebSlot.translatesAutoresizingMaskIntoConstraints = false
     popupContainer.addSubview(popupWebSlot)
 
+    headerHeightConstraint = headerView.heightAnchor.constraint(equalToConstant: 46)
+    headerCenterYConstraints = [
+      backButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+    ]
     NSLayoutConstraint.activate([
-      headerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      headerView.topAnchor.constraint(equalTo: view.topAnchor),
       headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      headerView.heightAnchor.constraint(equalToConstant: 46),
+      headerHeightConstraint!,
 
       separator.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
@@ -586,18 +673,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       separator.heightAnchor.constraint(equalToConstant: 0.5),
 
       backButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
-      backButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       reloadButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
-      reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
-      spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
       titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: spinner.leadingAnchor, constant: -8),
       titleLabel.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
-      titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       contentContainer.topAnchor.constraint(equalTo: headerView.bottomAnchor),
       contentContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -626,6 +709,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupWebSlot.trailingAnchor.constraint(equalTo: popupContainer.trailingAnchor),
       popupWebSlot.bottomAnchor.constraint(equalTo: popupContainer.bottomAnchor),
     ])
+    NSLayoutConstraint.activate(headerCenterYConstraints)
   }
 
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
@@ -785,9 +869,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     closePopupWebView()
     cancelAllDownloads()
     mainWebView?.stopLoading()
-    if presentingViewController != nil {
-      dismiss(animated: true)
-    }
+    removeFromHost()
   }
 
   private func isDesktopActionReadOnly(tool: String, args: [String: Any]?) -> Bool {
@@ -930,7 +1012,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     cancelAllDownloads()
     let spec = currentSpec
     AccountSessionCoordinator.shared.emitActivityClosed(spec: spec)
-    dismiss(animated: true)
+    removeFromHost()
   }
 
   @objc private func handleReloadTapped() {
