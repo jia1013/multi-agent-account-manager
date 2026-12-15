@@ -15710,3 +15710,78 @@ body.wx-col-resizing * {
     padding-bottom: calc(152px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* ===== Duo 第八轮：切 tab 消重影 + 额度末行真留白 =====
+   重影根因：每次 render 全量换 DOM 的同时，lg-blobs 三个
+   44vmax blur(68px) 大层重建、筛选/rail 胶囊 backdrop
+   blur(22px) 重栅格化、透镜弹簧过冲滑入、图标 scale 过渡，
+   WKWebView 合成跟不上，旧帧与新帧叠出重影。移动端撤
+   blobs、胶囊改近实色去 backdrop（视觉仍是玻璃色面，
+   只是不再实时模糊底下内容）、透镜/图标去过渡。
+   半开深色甲板保留：甲板本就是实色渐变，胶囊在甲板上
+   改实色深玻璃，观感不变、少一层模糊。 */
+.wx-mobile .lg-blobs {
+  display: none;
+}
+.wx-mobile .mobile-bottom-nav,
+.wx-mobile .wx-chat-filter-bar.is-mobile,
+.wx-mobile .hdr-capsule,
+.wx-mobile .hdr-menu {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (min-width: 560px) {
+  .wx-mobile .mobile-bottom-nav,
+  .wx-mobile .wx-chat-filter-bar.is-mobile {
+    background: color-mix(in srgb, var(--glass-surface) 88%, var(--list-bg));
+  }
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  background: color-mix(in srgb, var(--glass-surface) 88%, var(--list-bg));
+}
+.wx-mobile.duo-session-open .mobile-bottom-nav,
+:root[data-duo-rail="1"] .wx-mobile.duo-session-open .mobile-bottom-nav {
+  background: rgba(28, 30, 36, 0.94);
+}
+@media (min-width: 560px) {
+  .wx-mobile.duo-session-open .mobile-bottom-nav {
+    background: rgba(28, 30, 36, 0.94);
+  }
+}
+:root[data-duo-half="portrait"] .wx-mobile .wx-chat-filter-bar.is-mobile,
+:root[data-duo-half="portrait"] .wx-mobile .mobile-bottom-nav {
+  background: rgba(38, 40, 48, 0.96);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.wx-mobile .mobile-bottom-nav .duo-lens,
+.wx-mobile .wx-chat-filter-bar.is-mobile .duo-lens {
+  will-change: auto;
+}
+.wx-mobile .mobile-nav-icon,
+.wx-mobile .mobile-nav-label {
+  transition: none;
+  will-change: auto;
+}
+
+/* 额度总览末行被筛选胶囊挡的真修：
+   旧做法把留白加在滚动容器自身 padding-bottom 上，
+   WKWebView 不把滚动容器底部 padding 计入可滚区域
+   （118→152px 都无效的原因），末行永远停在胶囊下。
+   改为滚动内容末尾的实体 ::after 留白块，它是流内
+   内容、必然可滚出；容器 padding-bottom 归零防双份。
+   高度 = 胶囊高(~46) + 底距(12+safe) + 余量。 */
+.wx-mobile .mobile-im-scroll {
+  padding-bottom: 0;
+}
+.wx-mobile .mobile-im-scroll::after {
+  content: "";
+  display: block;
+  height: calc(92px + env(safe-area-inset-bottom, 0px));
+  flex: none;
+}
+/* 半开竖屏：筛选胶囊在下半屏甲板，上半屏列表只需小留白 */
+:root[data-duo-half="portrait"] .wx-mobile .mobile-im-scroll::after {
+  height: 18px;
+}

@@ -14310,7 +14310,14 @@ function settleDuoLens(container: HTMLElement, kind: DuoSlideKind, animate = tru
   if (lensEl) lensEl.style.opacity = "";
   const r = active.getBoundingClientRect();
   paintDuoLens(container, kind, r.left + r.width / 2, r.top + r.height / 2, animate);
-  items.forEach((el) => el.classList.remove("duo-slide-current"));
+  items.forEach((el) => {
+    el.classList.remove("duo-slide-current");
+    // 落定后清掉划选期图标/文字缩放残留，防切 tab 后图标重影错位
+    el.querySelectorAll<HTMLElement>(".mobile-nav-icon, .mobile-nav-label").forEach(
+      (n) => { n.style.transform = ""; }
+    );
+    if (el.style.transform) el.style.transform = "";
+  });
 }
 
 // render() 全量换 DOM 时，把正在滑动的胶囊节点移植过去：
@@ -14455,7 +14462,8 @@ function bindDuoSlideGlobalOnce(): void {
         slide.container.releasePointerCapture(ev.pointerId);
       }
     } catch {}
-    settleDuoLens(slide.container, slide.kind, true);
+    // 落定不弹簧：300ms 过冲位移 + 玻璃 backdrop 是切 tab 重影来源之一
+    settleDuoLens(slide.container, slide.kind, false);
   };
   window.addEventListener("pointerup", endSlide);
   window.addEventListener("pointercancel", endSlide);
@@ -14484,22 +14492,12 @@ function attachDuoCapsules(): void {
     if (!container) return;
     const lens = ensureDuoLens(container);
     if (duoSlide?.sliding && duoSlide.kind === kind) return;
-    const prev = duoLensPrev[kind];
-    const rect = container.getBoundingClientRect();
-    if (prev && (Math.abs(prev.w - rect.width) > rect.width * 0.6 || prev.x > rect.width || prev.y > rect.height)) {
-      // 折叠/旋转后旧透镜坐标失效：直接落定，不从半截位置滑入
-      delete duoLensPrev[kind];
-      settleDuoLens(container, kind, false);
-    } else if (prev) {
-      // 新节点先摆到上一帧位置，下一帧弹簧滑到当前项（点按切换也有滑动感）
-      lens.style.width = `${prev.w}px`;
-      lens.style.height = `${prev.h}px`;
-      lens.style.transition = "none";
-      lens.style.transform = `translate3d(${prev.x}px, ${prev.y}px, 0)`;
-      requestAnimationFrame(() => settleDuoLens(container, kind, true));
-    } else {
-      settleDuoLens(container, kind, false);
-    }
+    // 切 tab/重渲染后透镜直接落定当前项：旧做法先摆旧位置再
+    // 弹簧滑入，整页 DOM 已换新、透镜还在飞，与玻璃 backdrop
+    // 叠成重影。划选跟手仍实时（paintDuoLens 非动画路径）。
+    void lens;
+    delete duoLensPrev[kind];
+    settleDuoLens(container, kind, false);
   });
 }
 
