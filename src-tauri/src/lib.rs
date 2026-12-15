@@ -2147,6 +2147,26 @@ async fn duo_set_native_rail(
 }
 
 #[tauri::command]
+async fn duo_set_session_hidden(
+  app: AppHandle,
+  webview: tauri::Webview,
+  hidden: bool,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以隐藏 Duo 会话".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    crate::platform::mobile::duo_set_session_hidden(&app, hidden).await
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = (app, hidden);
+    Err("Duo 会话仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
 async fn duo_close_session(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以关闭 Duo 会话".to_string());
@@ -3310,6 +3330,7 @@ pub fn run() {
       duo_get_state,
       duo_set_native_rail,
       duo_close_session,
+      duo_set_session_hidden,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

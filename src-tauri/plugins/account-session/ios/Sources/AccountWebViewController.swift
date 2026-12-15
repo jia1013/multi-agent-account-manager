@@ -267,6 +267,11 @@ final class AccountSessionCoordinator {
   }
 
   /// Duo rail 返回 / 前端切换到非网页会话时关闭嵌入会话
+  func setEmbeddedSessionHidden(_ hidden: Bool) {
+    lock.lock(); let vc = controllerRef; lock.unlock()
+    vc?.setDuoEmbeddedHidden(hidden)
+  }
+
   func closeEmbeddedSessionFromRail() {
     lock.lock()
     let vc = controllerRef
@@ -518,9 +523,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     hostVC.addChild(self)
     hostVC.view.addSubview(view)
     view.frame = Self.duoFrame(in: hostVC.view)
+    // 收紧底部黑块：抵消网页 env(safe-area-inset-bottom) 的重复留白
+    additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: -28, right: 0)
     didMove(toParent: hostVC)
     backButton.isHidden = true
     DuoNativeRail.shared.refreshLayout()
+  }
+
+  func setDuoEmbeddedHidden(_ hidden: Bool) {
+    guard isEmbeddedDuo else { return }
+    view.isHidden = hidden
   }
 
   func removeFromHost() {

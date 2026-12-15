@@ -624,6 +624,20 @@ pub async fn duo_set_native_rail(
 }
 
 #[cfg(target_os = "ios")]
+pub async fn duo_set_session_hidden(app: &AppHandle, hidden: bool) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "duoSetSessionHidden",
+      serde_json::json!({ "hidden": hidden }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "ios")]
 pub async fn duo_close_session(app: &AppHandle) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge

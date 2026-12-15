@@ -49,6 +49,10 @@ private struct DuoSetNativeRailArgs: Decodable {
   let update: Bool
 }
 
+private struct DuoSetSessionHiddenArgs: Decodable {
+  let hidden: Bool
+}
+
 private struct OpenSessionArgs: Decodable {
   let providerId: String
   let providerName: String
@@ -383,6 +387,18 @@ public class AccountSessionPlugin: Plugin {
           showBack: args.showBack ?? false, theme: args.theme ?? "light",
           unread: args.unread, warn: args.warn, update: args.update
         )
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject(error.localizedDescription)
+    }
+  }
+
+  @objc public func duoSetSessionHidden(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(DuoSetSessionHiddenArgs.self)
+      DispatchQueue.main.async {
+        AccountSessionCoordinator.shared.setEmbeddedSessionHidden(args.hidden)
         invoke.resolve()
       }
     } catch {
