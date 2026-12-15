@@ -4799,6 +4799,158 @@ function isMobilePlatform(platform: ManagerSnapshot["platform"] | undefined): bo
   return platform === "android" || platform === "ios";
 }
 
+// iPhone Duo 第三层横向双栏门控：与 styles.css 的 860px 断点同值，
+// render 时现读 matchMedia，不缓存，避免与 CSS 断点漂移。
+const DUO_WIDE_BREAKPOINT_PX = 860;
+function isWideMobileViewport(): boolean {
+  return window.matchMedia(`(min-width: ${DUO_WIDE_BREAKPOINT_PX}px)`).matches;
+}
+
+// iPhone Duo 第二层：外屏竖排状态栏形态下 safe-area-inset-right > 0，
+// 此时把底部导航切到右侧玻璃 rail（CSS 据 data-duo-rail 切换）。
+// 普通 iPhone 右 inset 为 0，保持底部栏；内屏展开靠 CSS 宽度断点切换。
+let duoRailProbe: HTMLDivElement | null = null;
+function syncDuoRailMode(platform: ManagerSnapshot["platform"] | undefined): void {
+  const rootEl = document.documentElement;
+  if (platform !== "ios" || !document.body) {
+    delete rootEl.dataset.duoRail;
+    return;
+  }
+  if (!duoRailProbe) {
+    duoRailProbe = document.createElement("div");
+    duoRailProbe.setAttribute("aria-hidden", "true");
+    duoRailProbe.style.cssText =
+      "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-right:env(safe-area-inset-right, 0px);";
+    document.body.appendChild(duoRailProbe);
+  }
+  const insetRight = Number.parseFloat(getComputedStyle(duoRailProbe).paddingRight) || 0;
+  if (insetRight > 0) {
+    rootEl.dataset.duoRail = "1";
+  } else {
+    delete rootEl.dataset.duoRail;
+  }
+}
+
+// iPhone Duo 第三层：原生铰链/保留区域桥上报的状态。
+// 写到 <html> data 属性与 CSS 变量，styles.css 据此半开避折痕、
+// 避相机/状态簇；nativeRailVisible 时隐藏 CSS rail 防双 rail。
+interface DuoStatePayload {
+  supported: boolean;
+  hingeStatus: string;
+  hingeAngleDegrees: number;
+  windowWidth: number;
+  windowHeight: number;
+  safeTop: number;
+  safeLeft: number;
+  safeBottom: number;
+  safeRight: number;
+  railSide: string;
+  foldActive: boolean;
+  foldOrientation: string;
+  foldX: number;
+  foldY: number;
+  foldWidth: number;
+  foldHeight: number;
+  occlusionActive: boolean;
+  occlusionX: number;
+  occlusionY: number;
+  occlusionWidth: number;
+  occlusionHeight: number;
+  nativeRailVisible: boolean;
+}
+
+let duoNativeRailVisible = false;
+function applyDuoState(state: DuoStatePayload | null | undefined): void {
+  if (!state || typeof state !== "object") return;
+  const rootEl = document.documentElement;
+  rootEl.dataset.duoSupported = state.supported ? "1" : "0";
+  rootEl.dataset.duoHinge = state.hingeStatus || "unavailable";
+  if (state.foldActive && state.foldOrientation !== "none") {
+    rootEl.dataset.duoFold = state.foldOrientation;
+    rootEl.style.setProperty("--duo-fold-x", `${Math.round(state.foldX)}px`);
+    rootEl.style.setProperty("--duo-fold-y", `${Math.round(state.foldY)}px`);
+    rootEl.style.setProperty("--duo-fold-w", `${Math.round(state.foldWidth)}px`);
+    rootEl.style.setProperty("--duo-fold-h", `${Math.round(state.foldHeight)}px`);
+  } else {
+    delete rootEl.dataset.duoFold;
+    rootEl.style.removeProperty("--duo-fold-x");
+    rootEl.style.removeProperty("--duo-fold-y");
+    rootEl.style.removeProperty("--duo-fold-w");
+    rootEl.style.removeProperty("--duo-fold-h");
+  }
+  if (state.occlusionActive) {
+    rootEl.dataset.duoOcclusion = "1";
+    rootEl.style.setProperty("--duo-occ-x", `${Math.round(state.occlusionX)}px`);
+    rootEl.style.setProperty("--duo-occ-y", `${Math.round(state.occlusionY)}px`);
+    rootEl.style.setProperty("--duo-occ-w", `${Math.round(state.occlusionWidth)}px`);
+    rootEl.style.setProperty("--duo-occ-h", `${Math.round(state.occlusionHeight)}px`);
+  } else {
+    delete rootEl.dataset.duoOcclusion;
+    rootEl.style.removeProperty("--duo-occ-x");
+    rootEl.style.removeProperty("--duo-occ-y");
+    rootEl.style.removeProperty("--duo-occ-w");
+    rootEl.style.removeProperty("--duo-occ-h");
+  }
+  duoNativeRailVisible = Boolean(state.nativeRailVisible);
+  if (duoNativeRailVisible) {
+    rootEl.dataset.nativeRail = "1";
+  } else {
+    delete rootEl.dataset.nativeRail;
+  }
+}
+
+// 原生真玻璃 rail 同步：tab / 是否可见 / 角标。去重后才 invoke，
+// 避免全量重渲染时频繁跨桥。非 iOS 调用会失败并被吞掉，CSS rail 接管。
+let duoRailSyncSignature = "";
+let duoRailFrontendVisible = false;
+let duoRailShowBack = false;
+let duoWebSessionOpen = false;
+let duoRailUnread = 0;
+let duoRailWarn = false;
+let duoRailUpdate = false;
+function syncDuoNativeRail(): void {
+  if (snapshot?.platform !== "ios") return;
+  const signature = [
+    mobileTab,
+    duoRailFrontendVisible ? "1" : "0",
+    duoRailShowBack ? "1" : "0",
+    effectiveTheme(),
+    String(duoRailUnread),
+    duoRailWarn ? "1" : "0",
+    duoRailUpdate ? "1" : "0",
+  ].join("|");
+  if (signature === duoRailSyncSignature) return;
+  duoRailSyncSignature = signature;
+  invoke("duo_set_native_rail", {
+    tab: mobileTab,
+    visible: duoRailFrontendVisible,
+    showBack: duoRailShowBack,
+    theme: effectiveTheme(),
+    unread: duoRailUnread,
+    warn: duoRailWarn,
+    update: duoRailUpdate,
+  }).catch(() => {
+    // 同步失败时清签名，下次渲染重试；CSS rail 仍在，不会无导航
+    duoRailSyncSignature = "";
+  });
+}
+
+function closeDuoWebSession(): void {
+  if (!duoWebSessionOpen) return;
+  duoWebSessionOpen = false;
+  invoke("duo_close_session").catch(() => {});
+}
+
+async function handleDuoRailBack(): Promise<void> {
+  if (modal.kind === "cue-auth") {
+    await setModal({ kind: "none" });
+    return;
+  }
+  duoWebSessionOpen = false;
+  mobileGroupListOpen = true;
+  render();
+}
+
 function syncViewModeFromSnapshot(state: ManagerSnapshot | null): void {
   if (!state) return;
   if (state.activeGroupId) {
@@ -5968,6 +6120,16 @@ async function setModal(
   next: ModalMode,
   opts?: { preserveReturnStack?: boolean }
 ): Promise<void> {
+  // 宽屏双栏：原生单聊内嵌右舞台，不再走全屏 modal；
+  // 一处拦截覆盖全部 cue-auth 入口（调用前均已 switch_account）。
+  if (
+    next.kind === "cue-auth" &&
+    isMobilePlatform(snapshot?.platform) &&
+    isWideMobileViewport()
+  ) {
+    viewMode = "provider";
+    next = { kind: "none" };
+  }
   if (modal.kind === "sync" && next.kind !== "sync" && modal.lanShareInfo) {
     void invoke("stop_lan_sync_share").catch(() => {});
   }
@@ -12437,6 +12599,31 @@ function renderGroupMessagesHtml(
           .join(""));
 }
 
+// 宽屏双栏右舞台：群聊复用群舞台，原生协议/API 单聊复用桌面内嵌舞台；
+// 网页隔离账号移动端无让位 API，右栏只作占位，维持后端全屏接管现状。
+function renderMobileWideStage(state: ManagerSnapshot, provider: ProviderInfo): string {
+  if (viewMode === "groups") {
+    return renderGroupRightStage(state);
+  }
+  const active = state.activeAccount;
+  if (active && active.providerId !== "api" && active.providerId !== "cli") {
+    const acc = state.accounts.find(
+      (a) => a.providerId === active.providerId && a.uuid === active.uuid
+    );
+    if (acc && !usesNativeDirectStage(acc)) {
+      return `
+        <main class="right-placeholder">
+          <div class="stage-card">
+            <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+            <div class="placeholder-desc">${tHtml("网页隔离会话在全屏打开，宽屏双栏暂不支持内嵌。")}</div>
+          </div>
+        </main>
+      `;
+    }
+  }
+  return renderRightStage(state, provider);
+}
+
 function renderGroupRightStage(state: ManagerSnapshot): string {
   const activeGroup = state.activeGroupId
     ? state.groupChats.find((g) => g.id === state.activeGroupId)
@@ -13021,9 +13208,44 @@ function render(): void {
     !mobileGroupListOpen &&
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
 
+  const wideMobileSplit =
+    isMobile && mobileTab === "messages" && isWideMobileViewport();
+  duoRailFrontendVisible =
+    isMobile && (modal.kind === "none" || modal.kind === "cue-auth");
+  duoRailShowBack =
+    isMobile &&
+    (modal.kind === "cue-auth" || showMobileGroupStage || duoWebSessionOpen);
+  duoRailUnread = unreadTotal;
+  duoRailWarn = anyGroupNeedsAuth;
+  duoRailUpdate = hasAppUpdate;
   if (isMobile) {
     syncDesktopNoticeAutoDismiss(snapshot);
-    if (showMobileGroupStage) {
+    if (wideMobileSplit) {
+      root.innerHTML = `
+        <div class="mobile-shell mobile-im-shell wx-mobile duo-split">
+          <div class="mobile-im-body">${renderMobileMessagesTab(snapshot)}</div>
+          <div class="duo-split-stage">${renderMobileWideStage(snapshot, provider)}</div>
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("消息")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-label">${tHtml("联系人")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+          </nav>
+          ${renderDesktopNoticeToast(snapshot)}
+          ${renderDownloadToast()}
+          ${renderModal(snapshot, provider)}
+        </div>
+      `;
+    } else if (showMobileGroupStage) {
       root.innerHTML = `
         <div class="mobile-shell wx-mobile">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
@@ -13053,6 +13275,7 @@ function render(): void {
           </div>
           <div class="mobile-im-body">${mobileBodyHtml}</div>
           <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            ${duoRailShowBack ? `<button class="mobile-nav-item duo-nav-back" data-duo-back="1" type="button"><span class="mobile-nav-icon">←</span><span class="mobile-nav-label">${tHtml("返回")}</span></button>` : ""}
             <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
               <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("消息")}</span>
@@ -13099,6 +13322,7 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  syncDuoNativeRail();
   if (!isMobilePlatform(snapshot.platform)) {
     if (!isLiquidPerfMode()) ensureGooFilter();
     attachLiquidLens(
@@ -13137,18 +13361,24 @@ function render(): void {
       animateModalMorphOpen(cardEl, lastModalTriggerRect);
     }
   } else {
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".mobile-bottom-nav"),
-      "mobile-bottom-nav",
-      {
-        axis: "x",
-        goo: false,
-        itemSelector: ".mobile-nav-item",
-        activeSelector: ".mobile-nav-item.active",
-        iconSelector: ".mobile-nav-icon",
-        onSelect: (el) => el.click(),
-      }
-    );
+    // Duo rail 形态（右侧竖排，原生优先/CSS 回退）下底部胶囊已变竖排，
+    // 跳过上游横向 lens，避免双导航与错位；普通形态保留上游新 UI。
+    const duoRailMode =
+      document.documentElement.dataset.duoRail === "1" || window.innerWidth >= 560;
+    if (!duoRailMode) {
+      attachLiquidLens(
+        document.querySelector<HTMLElement>(".mobile-bottom-nav"),
+        "mobile-bottom-nav",
+        {
+          axis: "x",
+          goo: false,
+          itemSelector: ".mobile-nav-item",
+          activeSelector: ".mobile-nav-item.active",
+          iconSelector: ".mobile-nav-icon",
+          onSelect: (el) => el.click(),
+        }
+      );
+    }
     attachLiquidLens(
       document.querySelector<HTMLElement>(".wx-chat-filter-bar.is-mobile"),
       "mobile-filter-pills",
@@ -13744,7 +13974,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         (a) => a.providerId === targetPid && a.uuid === uuid
       );
       if (usesNativeDirectStage(refreshed)) {
+        closeDuoWebSession();
         await setModal({ kind: "cue-auth", providerId: targetPid, uuid });
+      } else if (snapshot?.platform === "ios") {
+        duoWebSessionOpen = true;
+        render();
       }
     }
   };
@@ -13755,12 +13989,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     directTopicsOpen = false;
     cueStageError = "";
     viewMode = "provider";
+    closeDuoWebSession();
     const ok = await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
     if (ok) {
       await setModal({ kind: "cue-auth", providerId: pid, uuid: ext.id });
     }
   };
 
+  document.querySelectorAll<HTMLElement>("[data-duo-back]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      invoke("duo_close_session").catch(() => {});
+      void handleDuoRailBack();
+    });
+  });
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.mobileTab as MobileTab | undefined;
@@ -14684,6 +14925,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         mobileQuickMenuOpen = false;
       }
       mobileGroupListOpen = false;
+      closeDuoWebSession();
       if (gid === state.activeGroupId) {
         render();
         return;
@@ -21972,6 +22214,26 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("compositionend", finishComposition, true);
   document.addEventListener("focusout", finishComposition, true);
 
+  await listen<DuoStatePayload>("duo-state", (event) => {
+    applyDuoState(event.payload);
+  });
+  await listen<string>("duo-tab-selected", (event) => {
+    const next = event.payload as MobileTab;
+    if (next !== "messages" && next !== "contacts" && next !== "me") return;
+    if (mobileTab === next && mobileGroupListOpen) return;
+    mobileTab = next;
+    mobileQuickMenuOpen = false;
+    mobileGroupToolsOpen = false;
+    mobileGroupListOpen = true;
+    render();
+  });
+  await listen("duo-back-selected", () => {
+    void handleDuoRailBack();
+  });
+  // 初始状态主动拉一帧（事件通道订阅时原生也会先发一帧，双保险）
+  invoke<DuoStatePayload>("duo_get_state")
+    .then((state) => applyDuoState(state))
+    .catch(() => {});
   await listen<[string, string, string]>("manager-stream-text", ({ payload: [key, id, content] }) => {
     if (!snapshot) return;
     const group = snapshot.groupChats.find((entry) => `group:${entry.id}` === key);
@@ -22453,11 +22715,46 @@ async function bootstrap(): Promise<void> {
     const handleRotateOrResize = () => {
       window.scrollTo(0, 0);
       syncIosViewport();
+      syncDuoRailMode(snapshot?.platform);
     };
     syncIosViewport();
+    syncDuoRailMode(snapshot?.platform);
     window.visualViewport?.addEventListener("resize", syncIosViewport);
     window.visualViewport?.addEventListener("scroll", syncIosViewport);
     window.addEventListener("resize", handleRotateOrResize);
+    // 跨 860 断点（折叠/旋转）：单聊 modal 与内嵌舞台互转，其余重渲染
+    window
+      .matchMedia(`(min-width: ${DUO_WIDE_BREAKPOINT_PX}px)`)
+      .addEventListener("change", (event) => {
+        if (!isMobilePlatform(snapshot?.platform)) return;
+        if (event.matches && modal.kind === "cue-auth") {
+          viewMode = "provider";
+          void setModal({ kind: "none" });
+          return;
+        }
+        if (
+          !event.matches &&
+          modal.kind === "none" &&
+          mobileTab === "messages" &&
+          viewMode === "provider" &&
+          snapshot?.activeAccount
+        ) {
+          const active = snapshot.activeAccount;
+          const acc = snapshot.accounts.find(
+            (a) => a.providerId === active.providerId && a.uuid === active.uuid
+          );
+          const isExternal = active.providerId === "api" || active.providerId === "cli";
+          if (isExternal || usesNativeDirectStage(acc)) {
+            void setModal({
+              kind: "cue-auth",
+              providerId: active.providerId as ProviderId,
+              uuid: active.uuid,
+            });
+            return;
+          }
+        }
+        rerenderPreservingScroll();
+      });
     window.addEventListener("pageshow", handleRotateOrResize);
     window.addEventListener("orientationchange", () => {
       handleRotateOrResize();

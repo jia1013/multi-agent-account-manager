@@ -13998,3 +13998,418 @@ body.wx-col-resizing * {
   -webkit-backdrop-filter: none !important;
   background: var(--glass-surface-strong);
 }
+/* ===== iPhone Duo 第二层适配：右侧液态玻璃 rail + 宽度断点 =====
+   断点：<560 现状（外屏/普通 iPhone）；560-859 内屏竖向；>=860 内屏横向。
+   外屏统一右侧：由 main.ts 探针检测 safe-area-inset-right>0 且平台 iOS 时
+   在 <html> 写 data-duo-rail="1"，普通 iPhone 不触发、保持底部栏。
+   玻璃只用于 rail 小面积；顶栏不做大面积 backdrop blur。
+   注：>=560 纯 CSS 与外屏 data 属性两条触发路径共用同一套 rail 样式，
+   因 CSS 无法把媒体查询与选择器做 OR，下方 rail 规则重复一份。 */
+
+@media (min-width: 560px) {
+  .wx-mobile {
+    padding-right: max(env(safe-area-inset-right, 0px), 84px);
+  }
+  .wx-mobile .mobile-im-body,
+  .wx-mobile > .group-chat-stage,
+  .wx-mobile > .right-placeholder {
+    width: 100%;
+    max-width: 640px;
+    margin-inline: auto;
+  }
+  .wx-mobile .inline-modal.direct-fullscreen-overlay {
+    padding-right: max(env(safe-area-inset-right, 0px), 84px);
+    background: var(--wx-mob-bg);
+  }
+  .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+    width: 100%;
+    max-width: 640px;
+    margin-inline: auto;
+  }
+  .wx-mobile .mobile-bottom-nav {
+    --duo-rail-width: 64px;
+  }
+  .wx-mobile .mobile-bottom-nav {
+    position: fixed;
+    left: auto;
+    bottom: auto;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: var(--duo-rail-width, 56px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 160px);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin: 0;
+    padding: 10px 6px;
+    border: 1px solid color-mix(in srgb, var(--wx-mob-surface) 65%, transparent);
+    border-radius: 26px;
+    background: color-mix(in srgb, var(--wx-mob-surface) 55%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #ffffff 45%, transparent),
+      inset 0 -1px 0 color-mix(in srgb, var(--wx-mob-text) 6%, transparent),
+      0 12px 32px rgba(0, 0, 0, 0.16);
+    z-index: 60;
+  }
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item {
+    flex: none;
+    width: 100%;
+    gap: 3px;
+    padding: 9px 2px;
+    border-radius: 18px;
+    color: var(--wx-mob-sub);
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+  .wx-mobile .mobile-bottom-nav .mobile-nav-item.active {
+    background: var(--wx-mob-accent);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px color-mix(in srgb, var(--wx-mob-accent) 45%, transparent);
+  }
+  .wx-mobile .mobile-bottom-nav .mobile-nav-label {
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+}
+
+@media (min-width: 860px) {
+  .wx-mobile .mobile-im-body,
+  .wx-mobile > .group-chat-stage,
+  .wx-mobile > .right-placeholder,
+  .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+    max-width: 860px;
+  }
+}
+
+/* 外屏（<560）Duo 竖排栏形态：右侧 rail，宽 56（--duo-rail-width 默认值） */
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav {
+    position: fixed;
+    left: auto;
+    bottom: auto;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: var(--duo-rail-width, 56px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 160px);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin: 0;
+    padding: 10px 6px;
+    border: 1px solid color-mix(in srgb, var(--wx-mob-surface) 65%, transparent);
+    border-radius: 26px;
+    background: color-mix(in srgb, var(--wx-mob-surface) 55%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #ffffff 45%, transparent),
+      inset 0 -1px 0 color-mix(in srgb, var(--wx-mob-text) 6%, transparent),
+      0 12px 32px rgba(0, 0, 0, 0.16);
+    z-index: 60;
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item {
+    flex: none;
+    width: 100%;
+    gap: 3px;
+    padding: 9px 2px;
+    border-radius: 18px;
+    color: var(--wx-mob-sub);
+    transition: background-color 0.18s ease, color 0.18s ease;
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-item.active {
+    background: var(--wx-mob-accent);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px color-mix(in srgb, var(--wx-mob-accent) 45%, transparent);
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav .mobile-nav-label {
+    font-size: 10.5px;
+    line-height: 1.2;
+}
+
+/* 降低透明度 / 不支持 backdrop-filter：回退实色，保证可读性 */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav {
+    background: var(--wx-mob-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (min-width: 560px) and (prefers-reduced-transparency: reduce) {
+  .wx-mobile .mobile-bottom-nav {
+    background: var(--wx-mob-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-duo-rail="1"] .wx-mobile .mobile-bottom-nav {
+    background: var(--wx-mob-surface);
+  }
+}
+@media (min-width: 560px) {
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .wx-mobile .mobile-bottom-nav {
+      background: var(--wx-mob-surface);
+    }
+  }
+}
+
+/* ===== iPhone Duo 第三层：半开避折痕 + 遮挡避让 + 原生 rail 互斥 =====
+   状态由原生桥写到 <html>：data-duo-hinge / data-duo-fold /
+   data-duo-occlusion / data-native-rail 与 --duo-fold-* / --duo-occ-* 变量。
+   旧系统/旧 SDK 无上报时这些选择器不命中，自动回退第二层行为。 */
+
+/* 原生真玻璃 rail 显示时隐藏 CSS rail，绝不双 rail */
+:root[data-native-rail="1"] .wx-mobile .mobile-bottom-nav {
+  display: none;
+}
+
+/* 半开书本姿态（竖折痕）：内容收进折痕左侧，折痕作 gutter，
+   交互元素不跨折痕；右侧 rail 在折痕右半屏，不受影响。 */
+:root[data-duo-fold="vertical"] .wx-mobile .mobile-im-body,
+:root[data-duo-fold="vertical"] .wx-mobile > .group-chat-stage,
+:root[data-duo-fold="vertical"] .wx-mobile > .right-placeholder {
+  width: calc(var(--duo-fold-x, 50vw) - 28px);
+  max-width: calc(var(--duo-fold-x, 50vw) - 28px);
+  margin-left: 0;
+  margin-right: auto;
+}
+:root[data-duo-fold="vertical"] .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+  width: calc(var(--duo-fold-x, 50vw) - 28px);
+  max-width: calc(var(--duo-fold-x, 50vw) - 28px);
+  margin-left: 0;
+  margin-right: auto;
+}
+
+/* 半开桌面姿态（横折痕）：列表/舞台收进上半屏，
+   输入框与 rail 落下半屏，交互不跨中线。 */
+:root[data-duo-fold="horizontal"] .wx-mobile .mobile-im-body {
+  max-height: calc(var(--duo-fold-y, 50dvh) - 12px);
+  overflow-y: auto;
+}
+:root[data-duo-fold="horizontal"] .wx-mobile .mobile-bottom-nav {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  transform: none;
+}
+:root[data-duo-fold="horizontal"] .wx-mobile > .group-chat-stage {
+  padding-bottom: calc(100dvh - var(--duo-fold-y, 50dvh) - var(--duo-fold-h, 40px));
+}
+
+/* 相机/状态簇遮挡区：顶栏右侧按钮避开遮挡带，
+   rail 顶部不进入遮挡区下沿以上。 */
+:root[data-duo-occlusion="1"] .wx-mobile .wx-mob-header {
+  padding-right: max(16px, calc(100vw - var(--duo-occ-x, 100vw) + 8px));
+}
+
+/* ===== iPhone Duo 第三层 C：横向双栏（>=860，messages tab） =====
+   左列表 300 + 右舞台，shell 右内边距继续给 rail 让位；
+   覆盖第二层限宽居中，靠顺序与 .duo-split 特异性生效，可单独回滚。 */
+@media (min-width: 860px) {
+  .wx-mobile.duo-split {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .wx-mobile.duo-split .mobile-im-body {
+    width: 300px;
+    flex: none;
+    max-width: none;
+    margin: 0;
+    border-right: 1px solid var(--wx-mob-border, rgba(0, 0, 0, 0.08));
+    min-height: 0;
+  }
+  .wx-mobile.duo-split .duo-split-stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .wx-mobile.duo-split .duo-split-stage > .group-chat-stage,
+  .wx-mobile.duo-split .duo-split-stage > .right-placeholder,
+  .wx-mobile.duo-split .duo-split-stage > .cue-direct-stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+  /* 双栏下群聊返回钮无意义，列表常驻左侧 */
+  .wx-mobile.duo-split #mobile-group-back-btn {
+    display: none;
+  }
+}
+
+/* ===== iPhone Duo 第二轮：筛选行底部胶囊 + 聊天铺满 + 返回在右 =====
+   Duo 形态（外屏 data-duo-rail / 内屏 >=560）筛选行固定底部铺满，
+   右让 rail，复用上游玻璃变量与 lg-lens；普通 iPhone 不触发。 */
+@media (min-width: 560px) {
+  .wx-mobile .wx-chat-filter-bar.is-mobile {
+    position: fixed;
+    left: 12px;
+    right: 84px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+    z-index: 55;
+    margin: 0;
+    padding: 5px;
+    border-radius: 999px;
+    background: var(--glass-surface);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+    backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+    -webkit-backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+    overflow: visible;
+  }
+  .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 34px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: transparent;
+    white-space: nowrap;
+  }
+  .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+    background: var(--lg-item-bg);
+    color: var(--primary);
+  }
+  .wx-mobile .wx-chat-filter-bar.is-mobile[data-lg-lens-axis] > .wx-chat-filter-pill.active {
+    background: transparent !important;
+  }
+  .wx-mobile .wx-chat-filter-bar.is-mobile .lg-lens,
+  .wx-mobile .wx-chat-filter-bar.is-mobile .lg-lens-tail {
+    border-radius: 999px;
+  }
+  .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background: var(--lg-item-bg);
+  }
+  .wx-mobile .mobile-im-scroll {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+  /* 单聊/群聊页铺满到 rail 边，限宽只管列表页 */
+  .wx-mobile .inline-modal.direct-fullscreen-overlay {
+    padding-right: 84px;
+  }
+  .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+  }
+  .wx-mobile > .group-chat-stage {
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+  }
+  /* 返回统一在右侧 rail，撤左上角返回 */
+  .wx-mobile .mobile-chat-back-btn,
+  .wx-mobile #mobile-group-back-btn {
+    display: none;
+  }
+}
+
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  position: fixed;
+  left: 12px;
+  right: 84px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  z-index: 55;
+  margin: 0;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%);
+  overflow: visible;
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: transparent;
+  white-space: nowrap;
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: var(--lg-item-bg);
+  color: var(--primary);
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile[data-lg-lens-axis] > .wx-chat-filter-pill.active {
+  background: transparent !important;
+}
+  .wx-mobile .wx-chat-filter-bar.is-mobile .lg-lens,
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .lg-lens-tail {
+  border-radius: 999px;
+}
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--lg-item-bg);
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-im-scroll {
+  padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+}
+  /* 单聊/群聊页铺满到 rail 边，限宽只管列表页 */
+:root[data-duo-rail="1"] .wx-mobile .inline-modal.direct-fullscreen-overlay {
+  padding-right: 84px;
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+}
+:root[data-duo-rail="1"] .wx-mobile > .group-chat-stage {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+}
+  /* 返回统一在右侧 rail，撤左上角返回 */
+  .wx-mobile .mobile-chat-back-btn,
+:root[data-duo-rail="1"] .wx-mobile #mobile-group-back-btn {
+  display: none;
+}
+/* 外屏 rail 窄一档，筛选行右让位同步收窄 */
+:root[data-duo-rail="1"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  right: 76px;
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal.direct-fullscreen-overlay {
+  padding-right: 76px;
+}
+:root[data-duo-rail="1"] .wx-mobile .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+  max-width: none;
+  margin-inline: 0;
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-chat-back-btn,
+:root[data-duo-rail="1"] .wx-mobile #mobile-group-back-btn {
+  display: none;
+}
+/* 横向双栏：筛选行只铺左列表列底 */
+@media (min-width: 860px) {
+  .wx-mobile.duo-split .wx-chat-filter-bar.is-mobile {
+    left: 12px;
+    right: auto;
+    width: 276px;
+  }
+}
+/* 键盘弹起隐藏筛选胶囊，不遮输入 */
+:root.ios-kb-open .wx-mobile .wx-chat-filter-bar.is-mobile {
+  display: none;
+}
+/* 半开书本姿态：筛选胶囊不跨折痕 */
+:root[data-duo-fold="vertical"] .wx-mobile .wx-chat-filter-bar.is-mobile {
+  right: auto;
+  width: calc(var(--duo-fold-x, 50vw) - 40px);
+}

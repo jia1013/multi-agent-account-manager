@@ -76,6 +76,15 @@ for key in ("LSSupportsOpeningDocumentsInPlace", "UIFileSharingEnabled"):
     if f"        {key}:" not in text:
         anchor = "        LSRequiresIPhoneOS: true\n"
         text = text.replace(anchor, f"{anchor}        {key}: true\n", 1)
+if "        UIApplicationSceneManifest:" not in text:
+    text = text.replace(
+        "        LSRequiresIPhoneOS: true\n",
+        "        LSRequiresIPhoneOS: true\n"
+        "        UIApplicationSceneManifest:\n"
+        "          UIApplicationSupportsMultipleScenes: true\n"
+        "          UISceneConfigurations: {}\n",
+        1,
+    )
 if "        NSLocalNetworkUsageDescription:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
@@ -182,6 +191,10 @@ if [ ! -f "$APP_PATH/Assets.car" ] && [ ! -f "$APP_PATH/AppIcon60x60@2x.png" ]; 
 fi
 if ! plutil -p "$APP_PATH/Info.plist" | grep -q "CFBundleIcons"; then
   echo "构建产物 Info.plist 缺少 CFBundleIcons" >&2
+  exit 1
+fi
+if ! plutil -p "$APP_PATH/Info.plist" | grep -q "UIApplicationSceneManifest"; then
+  echo "构建产物 Info.plist 缺少 UIApplicationSceneManifest" >&2
   exit 1
 fi
 
