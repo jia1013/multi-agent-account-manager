@@ -468,7 +468,7 @@ final class DuoNativeRail {
     guard sender.tag >= 0, sender.tag < tabOrder.count else { return }
     let tab = tabOrder[sender.tag]
     selectedTab = tab
-    updateButtonAppearances()
+    updateButtonAppearances(animated: true)
     DuoBridge.shared.emitNativeTabSelected(tab)
   }
 
@@ -503,7 +503,7 @@ final class DuoNativeRail {
       if let tab = tabAtPoint(), tab != previewTab {
         previewTab = tab
         selectionFeedback.selectionChanged()
-        updateButtonAppearances()
+        updateButtonAppearances(animated: true)
       }
     case .ended:
       if let tab = previewTab {
@@ -512,11 +512,11 @@ final class DuoNativeRail {
           selectedTab = tab
           DuoBridge.shared.emitNativeTabSelected(tab)
         }
-        updateButtonAppearances()
+        updateButtonAppearances(animated: true)
       }
     case .cancelled, .failed:
       previewTab = nil
-      updateButtonAppearances()
+      updateButtonAppearances(animated: true)
     default:
       break
     }
@@ -545,7 +545,7 @@ final class DuoNativeRail {
     }
   }
 
-  private func updateButtonAppearances() {
+  private func updateButtonAppearances(animated: Bool = false) {
     if let back = backButton {
       back.isHidden = !showBack
       var backConfig = UIButton.Configuration.plain()
@@ -594,7 +594,26 @@ final class DuoNativeRail {
       } else {
         config.background.backgroundColor = .clear
       }
-      button.configuration = config
+      // 划选/点选高亮 spring 弹性；减弱动态效果时直接落定
+      if animated && !UIAccessibility.isReduceMotionEnabled {
+        UIView.transition(
+          with: button, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction]
+        ) {
+          button.configuration = config
+        }
+        if selected {
+          button.transform = CGAffineTransform(scaleX: 1.07, y: 1.07)
+          UIView.animate(
+            withDuration: 0.38, delay: 0,
+            usingSpringWithDamping: 0.55, initialSpringVelocity: 0.6,
+            options: [.allowUserInteraction]
+          ) {
+            button.transform = .identity
+          }
+        }
+      } else {
+        button.configuration = config
+      }
     }
     if let badge = badgeLabel {
       badge.isHidden = unreadCount <= 0

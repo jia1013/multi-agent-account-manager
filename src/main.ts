@@ -2024,6 +2024,8 @@ type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
 let mobileMessagesSearchOpen = false;
+let directHdrMenuOpen = false;
+let lastEnterAnimKey: string | null = null;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
@@ -11198,11 +11200,18 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           </div>
         </div>
         <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops">
-          <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
-          ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
-          <button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
-          ${cfg.extraHeaderActionsHtml}
-          ${cfg.logoutBtnHtml ?? ""}
+          <div class="hdr-capsule">
+            <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}" aria-label="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
+            ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
+            <button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
+            ${cfg.extraHeaderActionsHtml || cfg.logoutBtnHtml ? `<button id="direct-hdr-menu-btn" class="wx-hdr-btn icon-only ${directHdrMenuOpen ? "active" : ""}" type="button" title="${tHtml("更多操作")}" aria-label="${tHtml("更多操作")}" aria-haspopup="menu" aria-expanded="${directHdrMenuOpen ? "true" : "false"}">${ICON_MORE_DOTS}</button>` : ""}
+          </div>
+          ${directHdrMenuOpen && (cfg.extraHeaderActionsHtml || cfg.logoutBtnHtml) ? `
+            <div id="direct-hdr-menu-backdrop" class="hdr-menu-backdrop"></div>
+            <div class="hdr-menu" role="menu">
+              ${cfg.extraHeaderActionsHtml}
+              ${cfg.logoutBtnHtml ?? ""}
+            </div>` : ""}
           ${cfg.isModal && !isMobile ? `<button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button>` : ""}
         </div>
       </div>
@@ -13071,8 +13080,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
         <div class="wx-mob-group-right">
-          <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
-          <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
+          <div class="hdr-capsule">
+            <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}" aria-label="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
+            <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}" aria-label="${tHtml("群成员与工具")}" aria-expanded="${mobileGroupToolsOpen ? "true" : "false"}">${ICON_MORE_DOTS}</button>
+          </div>
         </div>
       </div>
       ${
@@ -13521,6 +13532,27 @@ function render(): void {
 
   bindEvents(snapshot, provider);
   syncDuoNativeRail();
+  // tab / 姿态切换约 200ms 淡入位移（CSS 负责 reduced-motion 关闭）
+  {
+    const formBucket = !isMobile
+      ? "desktop"
+      : window.innerWidth < 560
+        ? "outer"
+        : window.innerWidth < DUO_WIDE_BREAKPOINT_PX
+          ? "inner-portrait"
+          : "inner-wide";
+    const enterKey = isMobile
+      ? `${formBucket}:${mobileTab}:${showMobileGroupStage ? "group" : ""}:${modal.kind}`
+      : `desktop:${desktopTab}`;
+    if (lastEnterAnimKey !== null && lastEnterAnimKey !== enterKey) {
+      document
+        .querySelector<HTMLElement>(
+          ".wx-mobile .mobile-im-body, .wx-mobile.duo-split .duo-split-stage, .wx-mobile > .group-chat-stage, .wx-desktop .wx-middle-col"
+        )
+        ?.classList.add("duo-enter");
+    }
+    lastEnterAnimKey = enterKey;
+  }
   if (!isMobilePlatform(snapshot.platform)) {
     if (!isLiquidPerfMode()) ensureGooFilter();
     attachLiquidLens(
@@ -14206,6 +14238,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next || mobileTab === next) return;
       mobileTab = next;
       mobileQuickMenuOpen = false;
+      directHdrMenuOpen = false;
       mobileGroupToolsOpen = false;
       mobileGroupListOpen = true;
       render();
@@ -15040,6 +15073,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     mobileGroupToolsOpen = false;
     mobileGroupListOpen = true;
     render();
+  });
+
+  document.querySelector("#direct-hdr-menu-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    directHdrMenuOpen = !directHdrMenuOpen;
+    rerenderPreservingScroll();
+  });
+  document.querySelector("#direct-hdr-menu-backdrop")?.addEventListener("click", () => {
+    directHdrMenuOpen = false;
+    rerenderPreservingScroll();
+  });
+  document.querySelectorAll<HTMLElement>(".hdr-menu button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      directHdrMenuOpen = false;
+    });
   });
 
   document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", () => {
@@ -22964,6 +23012,13 @@ async function bootstrap(): Promise<void> {
           }
         }
         rerenderPreservingScroll();
+      });
+    window
+      .matchMedia("(min-width: 560px)")
+      .addEventListener("change", () => {
+        if (isMobilePlatform(snapshot?.platform)) {
+          rerenderPreservingScroll();
+        }
       });
     window.addEventListener("pageshow", handleRotateOrResize);
     window.addEventListener("orientationchange", () => {

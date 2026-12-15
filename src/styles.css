@@ -14762,3 +14762,149 @@ body.wx-col-resizing * {
   .quota-overview-bar.rem-low > i { background: #d97706; }
   .quota-overview-bar.rem-critical > i { background: #dc2626; }
 }
+
+/* ===== Duo 审美清单 C：动效 + 深色跟系统对比度 + 聊天顶栏胶囊 =====
+   网页主题默认 system 跟随系统（loadSavedThemeMode），手动切换保留；
+   effectiveTheme 传原生 rail 已通。此处只补深色对比度与新表面。 */
+@keyframes duo-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.duo-enter { animation: duo-enter 200ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .duo-enter { animation: none !important; }
+  .mob-drag-handle { transition: none !important; }
+}
+:root[data-reduce-motion="true"] .duo-enter { animation: none !important; }
+
+/* 顶栏玻璃胶囊组（单聊 / 群聊统一） */
+.wx-mobile .hdr-capsule {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+:root[data-theme="dark"] .wx-mobile .hdr-capsule {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.wx-mobile .hdr-capsule .wx-hdr-btn {
+  height: 30px;
+  border: none;
+  background: transparent;
+  border-radius: 999px;
+  color: var(--wx-mob-text);
+  padding: 0 10px;
+}
+.wx-mobile .hdr-capsule .wx-hdr-btn.icon-only { width: 32px; padding: 0; }
+.wx-mobile .hdr-capsule .wx-hdr-btn.active {
+  background: var(--select-soft);
+  color: var(--select-text);
+}
+.wx-mobile .hdr-capsule .wx-hdr-btn:disabled { opacity: 0.4; }
+.wx-mobile .wx-mob-hdr-ops { position: relative; overflow: visible; }
+.hdr-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: transparent;
+}
+.wx-mobile .hdr-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 45;
+  min-width: 168px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 16px;
+  background: var(--glass-surface-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-modal-shadow);
+  -webkit-backdrop-filter: blur(var(--lg-mob-blur, 16px)) saturate(170%);
+  backdrop-filter: blur(var(--lg-mob-blur, 16px)) saturate(170%);
+  animation: maam-fade-in 0.16s ease;
+}
+.wx-mobile .hdr-menu .wx-hdr-btn,
+.wx-mobile .hdr-menu .btn {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  color: var(--wx-mob-text);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.wx-mobile .hdr-menu .wx-hdr-btn:active,
+.wx-mobile .hdr-menu .btn:active { background: var(--lg-item-hover); }
+.wx-mobile .hdr-menu .wx-hdr-btn.icon-only { width: 100%; padding: 0 12px; }
+/* 群聊工具抽屉按钮与胶囊同语言 */
+.wx-mobile .wx-mob-group-ops .btn {
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface);
+  color: var(--wx-mob-text);
+}
+
+/* 深色对比度逐项：次级/弱文字、玻璃卡面、标签、状态 pill */
+:root[data-theme="dark"] {
+  --text-muted: #7d8da3;
+  --glass-surface: rgba(255, 255, 255, 0.07);
+  --glass-border: rgba(255, 255, 255, 0.13);
+}
+.wx-mobile {
+  --wx-mob-sub: #5f6368;
+  --wx-mob-muted: #7f7f85;
+}
+:root[data-theme="dark"] .wx-mobile {
+  --wx-mob-sub: #a7adb8;
+  --wx-mob-muted: #8e8e93;
+  --lg-mob-card-bg: rgba(255, 255, 255, 0.07);
+  --lg-mob-card-hover: rgba(255, 255, 255, 0.11);
+  --wx-mob-surface: rgba(255, 255, 255, 0.07);
+  --wx-mob-search-bg: rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="dark"] .wx-brand-tag,
+:root[data-theme="dark"] .wx-brand-tag.group,
+:root[data-theme="dark"] .wx-brand-tag.ext,
+:root[data-theme="dark"] .wx-brand-tag.proto,
+:root[data-theme="dark"] .wx-brand-tag.web {
+  background: rgba(148, 163, 184, 0.16);
+  color: #a7adb8;
+}
+/* 状态 pill 绿色文字收敛（绿色只留在线点），深浅双模式可读 */
+.cue-proto-pill.ok,
+.ext-remote-pill.ok,
+.ext-local-pill {
+  background: var(--select-soft);
+  color: var(--select-text);
+}
+:root[data-theme="dark"] .cue-proto-pill.ok,
+:root[data-theme="dark"] .ext-remote-pill.ok,
+:root[data-theme="dark"] .ext-local-pill {
+  background: rgba(148, 163, 184, 0.18);
+  color: #b9c9dc;
+}
+.wx-quota-popover-badge {
+  background: var(--select-soft);
+  color: var(--select-text);
+}
+:root[data-theme="dark"] .wx-quota-popover-badge { color: #b9c9dc; }
+.wx-stage-mode-pill.proto {
+  background: var(--select-soft);
+  color: var(--select-text);
+}
