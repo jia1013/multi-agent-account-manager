@@ -10265,7 +10265,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>` : ""}
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
-    <div class="mobile-im-scroll">${bodyHtml}${!q ? renderMobileQuotaOverview(state, effectiveFilter) : ""}</div>
+    <div class="mobile-im-scroll">${bodyHtml}${!q ? renderMobileQuotaOverview(state, effectiveFilter) : ""}<div class="mobile-scroll-spacer" aria-hidden="true"></div></div>
   `;
 }
 

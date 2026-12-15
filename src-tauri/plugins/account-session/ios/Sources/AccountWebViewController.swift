@@ -687,11 +687,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   /// 会话内容撑宽（第八轮，撤 pageZoom）：
   /// pageZoom 会把有效 CSS 视口压窄，页面若有固定最小宽/气泡
   /// max-width 按原视口算，右侧直接被裁（实机蓝气泡截断）。
-  /// 改为 pageZoom 恒 1.0（字号正常、绝不裁切），只对
-  /// Muse/Hark 主机注入样式+启发式扫描，放宽内容列
-  /// max-width 并居中（见 widenScript）。注入失败页面照常，
-  /// 宁窄勿裁。弹窗靠 window.opener 排除，OAuth 等其他
-  /// 主机靠 hostname 门控排除。
+  /// 改为 pageZoom 恒 1.0（字号正常、绝不裁切）。第八轮
+  /// 注入撑宽启发式误伤动态页，第九轮整体撤掉，只留防
+  /// 横溢（见 widenScript），内容窄但正确。
   private func resetSessionPageZoom() {
     guard let wv = mainWebView, #available(iOS 14.0, *) else { return }
     if abs(wv.pageZoom - 1.0) > 0.001 {
@@ -704,13 +702,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     wv.evaluateJavaScript(Self.widenScript, completionHandler: nil)
   }
 
-  /// 撑宽脚本：atDocumentStart 注入（bind 时）+ didFinish
-  /// 补注入（SPA 软导航/主机切换后）。MutationObserver
-  /// 节流重扫覆盖路由变化与重渲染；只动「疑似内容列」：
-  /// main/section/article/form、带 max-w 类或内联 max-width
-  /// 的 div、输入框祖先链，且须高/可滚/含输入框/多子节点，
-  /// 避免把长气泡拉满。* {max-width} 太激进（图片/头像/
-  /// 气泡全受影响），不用。全部 try/catch，失败无害。
+  /// 防横溢脚本（第九轮，撤撑宽启发式）：
+  /// 第八轮启发式扫描给疑似内容列设 width:100%/max-width，
+  /// 误伤 Muse 动态页 flex 行布局（图标+文字列），文字列被
+  /// 挤成一字一行竖排、时间重叠。无法证明启发式对所有
+  /// SPA 页面安全，整体撤掉：只留防横向溢出，内容列保持
+  /// 页面原样（窄但正确，宁窄勿乱）。顶部头像卡与选项框
+  /// 重叠同为撑宽副作用，撤注入后恢复页面原布局。
   private static let widenScript = #"""
 (() => {
   try {
@@ -719,108 +717,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const ok = host === 'muse.ai' || host.endsWith('.muse.ai')
       || host === 'app.hark.com' || host.endsWith('.hark.com');
     if (!ok) return;
-    if (window.__diehaoWiden) { window.__diehaoWiden(); return; }
-    const STYLE_ID = 'diehao-duo-widen';
-    const ensureStyle = () => {
-      if (document.getElementById(STYLE_ID)) return;
-      const st = document.createElement('style');
-      st.id = STYLE_ID;
-      st.textContent = 'html,body{overflow-x:clip!important;max-width:100%!important}'
-        + 'img,video,canvas{max-width:100%!important}'
-        + 'main,[role="main"]{max-width:min(calc(100vw - 24px),820px)!important;'
-        + 'margin-left:auto!important;margin-right:auto!important;box-sizing:border-box!important}';
-      (document.head || document.documentElement).appendChild(st);
-    };
-    const widen = () => {
-      try {
-        ensureStyle();
-        const vw = window.innerWidth || 0;
-        if (vw < 400 || !document.body) return;
-        const target = Math.min(vw - 24, 820);
-        const seen = new Set();
-        const cand = [];
-        const add = (el) => {
-          if (el && el.nodeType === 1 && !seen.has(el) && cand.length < 400) {
-            seen.add(el); cand.push(el);
-          }
-        };
-        document.querySelectorAll(
-          'main,[role="main"],section,article,form,div[class*="max-w"],div[style*="max-width"]'
-        ).forEach(add);
-        document.querySelectorAll('textarea,[contenteditable="true"]').forEach((el) => {
-          let p = el;
-          for (let i = 0; i < 6 && p; i += 1) { add(p); p = p.parentElement; }
-        });
-        const main = document.querySelector('main,[role="main"]');
-        if (main) {
-          let p = main;
-          for (let i = 0; i < 4 && p; i += 1) { add(p); p = p.parentElement; }
-        }
-        for (const el of cand) {
-          if (el === document.body || el === document.documentElement) continue;
-          if (el.dataset && el.dataset.diehaoWidened === '1') {
-            el.style.setProperty('max-width', target + 'px', 'important');
-            continue;
-          }
-          const r = el.getBoundingClientRect();
-          if (r.width < 260 || r.width > vw - 28) continue;
-          const composer = !!(el.querySelector
-            && el.querySelector('textarea,[contenteditable="true"]'));
-          const columnLike = composer
-            || el.tagName === 'MAIN' || el.tagName === 'SECTION'
-            || el.tagName === 'ARTICLE' || el.tagName === 'FORM'
-            || el.scrollHeight > el.clientHeight + 40
-            || (r.height >= 240 && el.children.length >= 4);
-          if (!columnLike) continue;
-          const cs = getComputedStyle(el);
-          // 百分比 max-width 多是气泡/卡片的相对约束，不拉满
-          if (String(cs.maxWidth).indexOf('%') >= 0 && !composer
-              && el.tagName !== 'MAIN') continue;
-          const mw = parseFloat(cs.maxWidth);
-          const capped = Number.isFinite(mw) && mw >= 300 && mw < target + 160;
-          const classCapped = typeof el.className === 'string'
-            && el.className.indexOf('max-w') >= 0;
-          if (!capped && !classCapped && !composer
-              && el.tagName !== 'MAIN' && el.getAttribute('role') !== 'main') continue;
-          el.style.setProperty('max-width', target + 'px', 'important');
-          el.style.setProperty('margin-left', 'auto', 'important');
-          el.style.setProperty('margin-right', 'auto', 'important');
-          el.style.setProperty('box-sizing', 'border-box', 'important');
-          const parent = el.parentElement;
-          const parentRow = parent
-            && getComputedStyle(parent).flexDirection === 'row'
-            && getComputedStyle(parent).display.indexOf('flex') >= 0;
-          if (!parentRow && r.width < target - 8) {
-            el.style.setProperty('width', '100%', 'important');
-          }
-          if (el.dataset) el.dataset.diehaoWidened = '1';
-        }
-      } catch (_) {}
-    };
-    let last = 0;
-    let timer = 0;
-    const schedule = () => {
-      if (timer) return;
-      const wait = Math.max(0, 600 - (Date.now() - last));
-      timer = setTimeout(() => { timer = 0; last = Date.now(); widen(); }, wait);
-    };
-    window.__diehaoWiden = schedule;
-    const start = () => {
-      last = Date.now();
-      widen();
-      try {
-        new MutationObserver(schedule).observe(document.documentElement, {
-          childList: true, subtree: true,
-        });
-      } catch (_) {}
-      window.addEventListener('resize', schedule, { passive: true });
-      setInterval(schedule, 5000);
-    };
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', start, { once: true });
-    } else {
-      start();
-    }
+    const STYLE_ID = 'diehao-duo-guard';
+    if (document.getElementById(STYLE_ID)) return;
+    const st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent = 'html,body{overflow-x:clip!important}'
+      + 'img,video,canvas{max-width:100%!important}';
+    (document.head || document.documentElement).appendChild(st);
   } catch (_) {}
 })();
 """#

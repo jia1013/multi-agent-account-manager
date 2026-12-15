@@ -15785,3 +15785,30 @@ body.wx-col-resizing * {
 :root[data-duo-half="portrait"] .wx-mobile .mobile-im-scroll::after {
   height: 18px;
 }
+
+/* ===== Duo 第九轮：总览末行实体留白块 =====
+   ::after 留白在实机横屏未生效（末行重置仍压在筛选
+   胶囊下）：滚动容器 ::after 在 WKWebView 里不稳定计入
+   可滚高。改 main.ts 渲染真实 spacer div（流内实体，
+   必然可滚出），高度覆盖胶囊高+底距+余量；同时用
+   高特异性把各轮叠加的容器 padding-bottom 归零，
+   防双份留白与层叠顺序打架。 */
+.wx-mobile .mobile-scroll-spacer {
+  height: calc(110px + env(safe-area-inset-bottom, 0px));
+  flex: none;
+}
+:root[data-duo-rail="1"] .wx-mobile .mobile-im-scroll,
+.wx-mobile .mobile-im-scroll {
+  padding-bottom: 0;
+}
+@media (min-width: 560px) {
+  .wx-mobile .mobile-im-scroll { padding-bottom: 0; }
+}
+@media (min-width: 860px) {
+  .wx-mobile .mobile-scroll-spacer {
+    height: calc(130px + env(safe-area-inset-bottom, 0px));
+  }
+}
+:root[data-duo-half="portrait"] .wx-mobile .mobile-scroll-spacer {
+  height: 18px;
+}
