@@ -13542,7 +13542,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (wideMobileSplit) {
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile duo-split ${duoWebSessionOpen ? "duo-session-open" : ""}">
+        <div class="mobile-shell mobile-im-shell wx-mobile duo-split duo-tab-${mobileTab} ${duoWebSessionOpen ? "duo-session-open" : ""}">
           <div class="mobile-im-body">${renderMobileMessagesTab(snapshot)}</div>
           <div class="duo-split-stage">${renderMobileWideStage(snapshot, provider)}</div>
 ${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
@@ -13553,7 +13553,7 @@ ${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
       `;
     } else if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile">
+        <div class="mobile-shell wx-mobile duo-tab-${mobileTab} duo-group-stage">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
             <div class="lg-blob lg-blob-2"></div>
@@ -13574,7 +13574,7 @@ ${renderMobileNavHtml(unreadTotal, anyGroupNeedsAuth, hasAppUpdate)}
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile ${duoWebSessionOpen ? "duo-session-open" : ""}">
+        <div class="mobile-shell mobile-im-shell wx-mobile duo-tab-${mobileTab} ${duoWebSessionOpen ? "duo-session-open" : ""}">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
             <div class="lg-blob lg-blob-2"></div>

@@ -15812,3 +15812,79 @@ body.wx-col-resizing * {
 :root[data-duo-half="portrait"] .wx-mobile .mobile-scroll-spacer {
   height: 18px;
 }
+
+/* ===== Duo 第十轮：半开甲板按页面分工 =====
+   深色甲板只配深色会话；列表页甲板跟随主题放真实控制
+   （筛选+额度总览）；「我/联系人」无控制可放，不分屏，
+   内容铺满、仅折痕 gutter 避让。 */
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open)::after {
+  background:
+    linear-gradient(180deg, rgba(255,255,255,0.5), rgba(255,255,255,0) 56px),
+    linear-gradient(180deg, var(--list-bg) 0%, var(--wx-mob-bg, var(--list-bg)) 100%);
+  border-top: 1px solid var(--glass-border);
+  box-shadow: 0 -18px 42px rgba(15,23,42,0.10);
+}
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open) .wx-chat-filter-bar.is-mobile,
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open) .mobile-bottom-nav {
+  background: color-mix(in srgb, var(--glass-surface) 92%, var(--list-bg));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  color: var(--wx-mob-text);
+}
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open) .wx-chat-filter-bar.is-mobile button {
+  color: var(--wx-mob-muted, inherit);
+}
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open) .wx-chat-filter-bar.is-mobile button.active,
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open) .wx-chat-filter-bar.is-mobile button[aria-selected="true"] {
+  background: var(--lg-item-bg, rgba(15,23,42,0.08));
+  color: var(--wx-mob-text);
+}
+/* 额度总览搬进下半屏甲板（筛选下方），卡内独立滚动 */
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages:not(.duo-session-open) .quota-overview-card {
+  position: fixed;
+  top: calc(var(--duo-fold-y, 50dvh) + var(--duo-fold-h, 0px) + 86px);
+  left: 12px;
+  right: 88px;
+  max-height: calc(100dvh - var(--duo-fold-y, 50dvh) - var(--duo-fold-h, 0px) - 110px);
+  overflow-y: auto;
+  z-index: 55;
+  margin: 0;
+}
+/* 「我/联系人」半开不分屏：内容铺满全高，无甲板，rail 回中 */
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-me::after,
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-contacts::after {
+  display: none;
+}
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-me .mobile-im-body,
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-contacts .mobile-im-body {
+  flex: 1 1 auto;
+  height: auto;
+  max-height: none;
+}
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-me .mobile-bottom-nav,
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-contacts .mobile-bottom-nav {
+  top: 50%;
+  background: color-mix(in srgb, var(--glass-surface) 92%, var(--list-bg));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  color: var(--wx-mob-text);
+}
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-me .inline-modal:not(.direct-fullscreen-overlay),
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-contacts .inline-modal:not(.direct-fullscreen-overlay) {
+  padding-bottom: 18px;
+}
+/* 横屏半开「我/联系人」同样不分屏 */
+:root[data-duo-half="landscape"] .wx-mobile.duo-tab-me:not(.duo-split) .mobile-im-body,
+:root[data-duo-half="landscape"] .wx-mobile.duo-tab-contacts:not(.duo-split) .mobile-im-body {
+  width: 100%;
+  max-width: none;
+}
+:root[data-duo-half="landscape"] .wx-mobile.duo-tab-me .inline-modal:not(.direct-fullscreen-overlay),
+:root[data-duo-half="landscape"] .wx-mobile.duo-tab-contacts .inline-modal:not(.direct-fullscreen-overlay) {
+  padding-right: 18px;
+}
+/* 分屏页滚动区底边对齐折痕上沿，末行渐隐不硬切 */
+:root[data-duo-half="portrait"] .wx-mobile.duo-tab-messages .mobile-im-scroll {
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent 100%);
+}
