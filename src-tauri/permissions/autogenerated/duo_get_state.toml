@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duo-get-state"
+description = "Enables the duo_get_state command without any pre-configured scope."
+commands.allow = ["duo_get_state"]
+
+[[permission]]
+identifier = "deny-duo-get-state"
+description = "Denies the duo_get_state command without any pre-configured scope."
+commands.deny = ["duo_get_state"]

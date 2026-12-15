@@ -2101,6 +2101,68 @@ async fn pull_lan_sync_share(
 }
 
 #[tauri::command]
+async fn duo_get_state(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以读取 Duo 状态".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    let state = crate::platform::mobile::duo_get_state(&app).await?;
+    serde_json::to_value(state).map_err(|e| e.to_string())
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = app;
+    Err("Duo 状态仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
+async fn duo_set_native_rail(
+  app: AppHandle,
+  webview: tauri::Webview,
+  tab: String,
+  visible: bool,
+  show_back: bool,
+  theme: String,
+  unread: u32,
+  warn: bool,
+  update: bool,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以同步 Duo 原生 rail".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    crate::platform::mobile::duo_set_native_rail(&app, &tab, visible, show_back, &theme, unread, warn, update).await
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = (app, tab, visible, show_back, theme, unread, warn, update);
+    Err("Duo 原生 rail 仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
+async fn duo_close_session(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以关闭 Duo 会话".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    crate::platform::mobile::duo_close_session(&app).await
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = app;
+    Err("Duo 会话仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
 async fn scan_sync_qr_code(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3245,6 +3307,9 @@ pub fn run() {
       stop_lan_sync_share,
       pull_lan_sync_share,
       scan_sync_qr_code,
+      duo_get_state,
+      duo_set_native_rail,
+      duo_close_session,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

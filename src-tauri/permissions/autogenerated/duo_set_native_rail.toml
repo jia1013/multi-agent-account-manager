@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duo-set-native-rail"
+description = "Enables the duo_set_native_rail command without any pre-configured scope."
+commands.allow = ["duo_set_native_rail"]
+
+[[permission]]
+identifier = "deny-duo-set-native-rail"
+description = "Denies the duo_set_native_rail command without any pre-configured scope."
+commands.deny = ["duo_set_native_rail"]

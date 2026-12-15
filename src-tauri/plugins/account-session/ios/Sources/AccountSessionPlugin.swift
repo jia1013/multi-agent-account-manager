@@ -39,6 +39,16 @@ private struct SubscribeEventsArgs: Decodable {
   let channel: Channel
 }
 
+private struct DuoSetNativeRailArgs: Decodable {
+  let tab: String
+  let visible: Bool
+  let showBack: Bool?
+  let theme: String?
+  let unread: Int
+  let warn: Bool
+  let update: Bool
+}
+
 private struct OpenSessionArgs: Decodable {
   let providerId: String
   let providerName: String
@@ -161,8 +171,10 @@ private struct ScanQrCodeResult: Encodable {
   let cancelled: Bool
 }
 
+// `public` keeps the symbol global in release builds made with Xcode 27, which
+// otherwise hides it and the app fails to link: Tauri calls it by name.
 @_cdecl("init_plugin_account_session")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return AccountSessionPlugin()
 }
 
@@ -241,6 +253,9 @@ public class AccountSessionPlugin: Plugin {
         superview.layoutIfNeeded()
         wv.setNeedsLayout()
         wv.layoutIfNeeded()
+        // 折叠/旋转/relayout 后上报最新 Duo 状态（内部去重）
+        DuoNativeRail.shared.refreshLayout()
+        DuoBridge.shared.refresh()
       }
 
       if wv.scrollView.contentOffset != .zero {
@@ -279,6 +294,8 @@ public class AccountSessionPlugin: Plugin {
       guard let self = self, let webview = webview else { return }
       self.hostWebView = webview
       self.applyHostWebViewLayout(webview, notifyResize: false)
+      DuoBridge.shared.attach(webview: webview)
+      DuoNativeRail.shared.attach(webview: webview)
 
       if self.orientationObserver == nil {
         self.orientationObserver = NotificationCenter.default.addObserver(
@@ -329,6 +346,7 @@ public class AccountSessionPlugin: Plugin {
       let args = try invoke.parseArgs(UiLanguageArgs.self)
       DispatchQueue.main.async {
         AccountSessionLanguage.setEnglish(args.english)
+        DuoNativeRail.shared.refreshLabels()
         invoke.resolve()
       }
     } catch {
@@ -340,12 +358,42 @@ public class AccountSessionPlugin: Plugin {
     do {
       let args = try invoke.parseArgs(SubscribeEventsArgs.self)
       AccountSessionCoordinator.shared.setEventChannel(args.channel)
+      DuoBridge.shared.setChannel(args.channel)
       invoke.resolve()
     } catch {
       invoke.reject(AccountSessionLanguage.text(
         "订阅事件通道失败: \(error.localizedDescription)",
         "Failed to subscribe to session events: \(error.localizedDescription)"
       ))
+    }
+  }
+
+  @objc public func duoGetState(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      invoke.resolve(DuoBridge.shared.currentPayload())
+    }
+  }
+
+  @objc public func duoSetNativeRail(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(DuoSetNativeRailArgs.self)
+      DispatchQueue.main.async {
+        DuoNativeRail.shared.setState(
+          tab: args.tab, visible: args.visible,
+          showBack: args.showBack ?? false, theme: args.theme ?? "light",
+          unread: args.unread, warn: args.warn, update: args.update
+        )
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject(error.localizedDescription)
+    }
+  }
+
+  @objc public func duoCloseSession(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      AccountSessionCoordinator.shared.closeEmbeddedSessionFromRail()
+      invoke.resolve()
     }
   }
 
@@ -404,10 +452,19 @@ public class AccountSessionPlugin: Plugin {
             return
           }
           let vc = AccountWebViewController(initialSpec: spec)
-          vc.modalPresentationStyle = .fullScreen
           AccountSessionCoordinator.shared.attachController(vc)
-          hostVC.present(vc, animated: true) {
+          // Duo 形态嵌入右栏/安全区，左列表与右侧 rail 保持可用；
+          // 普通 iPhone 维持全屏 modal。
+          let hostBounds = hostVC.view.bounds
+          let duoForm = hostBounds.width >= 560 || hostVC.view.safeAreaInsets.right > 0
+          if duoForm {
+            vc.embedDuo(in: hostVC)
             invoke.resolve()
+          } else {
+            vc.modalPresentationStyle = .fullScreen
+            hostVC.present(vc, animated: true) {
+              invoke.resolve()
+            }
           }
         }
 
