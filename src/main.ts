@@ -10547,6 +10547,16 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${collectDashboardAlertItems(state).length > 0 ? `<span class="me-update-badge">${tHtml("{0} 提醒", collectDashboardAlertItems(state).length)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
+          ${state.platform === "ios" ? `
+          <button id="duo-desktop-ua-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_DASHBOARD}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("桌面 UA 实验（Duo）")}</span>
+              <span class="me-cell-sub">${tHtml("实验性：Muse/Hark 会话伪装桌面浏览器看宽屏布局，切换后需重新打开会话生效")}</span>
+            </span>
+            <span class="me-cell-val">${duoDesktopUaEnabled ? tHtml("开") : tHtml("关")}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>` : ""}
           <button id="open-custom-provider-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_PLUS}</span>
             <span class="me-cell-main">
