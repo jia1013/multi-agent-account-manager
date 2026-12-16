@@ -454,6 +454,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var probeTimer: Timer?
   private var staleResetDone = false
   private var hasConfirmedAuth = false
+  // 后台自愈：iOS 切后台一两分钟会回收 WKWebView 内容进程，
+  // 回前台白屏或连接已死聊不了，reload 死进程无效，必须销毁
+  // 重建网页视图（同 dataStore 标识重建，登录态保留）。
+  private var backgroundedAt: Date?
+  private var contentProcessTerminated = false
+  private var lastSessionRebuildAt: Date?
+  private var foregroundHealthCheckGeneration = 0
 
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
@@ -513,6 +520,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   override func viewDidLoad() {
     super.viewDidLoad()
     setupUI()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleAppWillResignActive),
+      name: UIApplication.willResignActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleAppDidBecomeActive),
+      name: UIApplication.didBecomeActiveNotification, object: nil)
     bindSessionSpec(currentSpec)
   }
 
@@ -525,6 +538,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   deinit {
+    NotificationCenter.default.removeObserver(self)
     probeTimer?.invalidate()
     mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "diehaoDesktop")
     cancelAllDownloads()
@@ -1271,7 +1285,115 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if let popup = popupWebView, !popupContainer.isHidden {
       popup.reload()
     } else {
-      mainWebView?.reload()
+      // 手动刷新走整套重建：内容进程已死时 reload 无反应，
+      // 重建同 dataStore 的新网页视图才能救活，登录态保留。
+      rebuildSessionWebView(reason: "manual-refresh", force: true)
+    }
+  }
+
+  @objc private func handleAppWillResignActive() {
+    backgroundedAt = Date()
+  }
+
+  @objc private func handleAppDidBecomeActive() {
+    guard mainWebView != nil, viewIfLoaded?.window != nil else { return }
+    if contentProcessTerminated {
+      rebuildSessionWebView(reason: "foreground-terminated")
+      return
+    }
+    guard let since = backgroundedAt else { return }
+    backgroundedAt = nil
+    let elapsed = Date().timeIntervalSince(since)
+    // 秒切不打扰：短暂切出不刷新、不丢输入草稿。
+    guard elapsed >= 45 else { return }
+    runForegroundHealthCheck(backgroundElapsed: elapsed)
+  }
+
+  /// 回前台健康检查：进程活着但连接已死（内容在、网络错误
+  /// 聊不了）时，页面 JS 探针或同源请求会失败/带错误文案，
+  /// 此时重建；一切正常则不动页面。
+  private func runForegroundHealthCheck(backgroundElapsed: TimeInterval) {
+    guard let wv = mainWebView else { return }
+    foregroundHealthCheckGeneration += 1
+    let generation = foregroundHealthCheckGeneration
+    let js = """
+    const text = (document.body && document.body.innerText) || '';
+    const lower = text.toLowerCase();
+    const errText = lower.includes('网络错误') || lower.includes('network error')
+      || lower.includes('connection lost') || lower.includes('连接已断开');
+    let fetchOk = true;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
+      await fetch(location.href, { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(timer);
+    } catch (_) { fetchOk = false; }
+    return { bodyLen: text.trim().length, errText, fetchOk, href: location.href };
+    """
+    // 探针超时兜底：JS 无响应本身就是进程异常的证据。
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+      guard let self = self,
+            self.foregroundHealthCheckGeneration == generation else { return }
+      self.foregroundHealthCheckGeneration += 1
+      self.rebuildSessionWebView(reason: "foreground-probe-timeout")
+    }
+    wv.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
+      DispatchQueue.main.async {
+        guard let self = self,
+              self.foregroundHealthCheckGeneration == generation else { return }
+        self.foregroundHealthCheckGeneration += 1
+        switch result {
+        case .failure:
+          self.rebuildSessionWebView(reason: "foreground-probe-failed")
+        case .success(let value):
+          let dict = value as? [String: Any]
+          let bodyLen = (dict?["bodyLen"] as? NSNumber)?.intValue ?? 0
+          let errText = (dict?["errText"] as? Bool) ?? false
+          let fetchOk = (dict?["fetchOk"] as? Bool) ?? false
+          if bodyLen == 0 || errText || !fetchOk {
+            self.rebuildSessionWebView(reason: "foreground-unhealthy")
+          }
+          // 健康则什么都不做，保留页面与输入草稿。
+          _ = backgroundElapsed
+        }
+      }
+    }
+  }
+
+  /// 销毁并重建主网页视图：复用 bindSessionSpec（同账号
+  /// dataStore 标识、cookie 不清，登录态保留），并恢复
+  /// committed/auth 标志，避免重复上报页面提交与登录态。
+  private func rebuildSessionWebView(reason: String, force: Bool = false) {
+    guard mainWebView != nil else { return }
+    if !force, let last = lastSessionRebuildAt,
+       Date().timeIntervalSince(last) < 10 {
+      return
+    }
+    lastSessionRebuildAt = Date()
+    contentProcessTerminated = false
+    backgroundedAt = nil
+    let wasCommitted = committedSent
+    let wasAuthed = hasConfirmedAuth
+    let identity = capturedTypedIdentity
+    bindSessionSpec(currentSpec)
+    committedSent = wasCommitted
+    hasConfirmedAuth = wasAuthed
+    capturedTypedIdentity = identity
+    _ = reason
+  }
+
+  /// 内容进程被 iOS 回收：主会话立即重建（后台时等回前台
+  /// 由 didBecomeActive 处理，避免后台建视图）；弹窗直接关。
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    if webView === popupWebView {
+      closePopupWebView()
+      return
+    }
+    guard webView === mainWebView else { return }
+    contentProcessTerminated = true
+    if UIApplication.shared.applicationState == .active,
+       viewIfLoaded?.window != nil {
+      rebuildSessionWebView(reason: "content-process-terminated")
     }
   }
 
